@@ -573,6 +573,91 @@ void testJunkFolderIsDecisive()
 /// to be shown the decoded text or it is judging base64. Measured before the
 /// fix, subject-confusable had never fired on a real junk folder: the mail it
 /// exists for was invisible to it.
+/// junk-sender: an address the user moved to spam before. Faked and real are
+/// told apart by DMARC — a verified junking condemns the address, an
+/// unverified one only mail that cannot prove it is the real owner's.
+void testJunkSender()
+{
+    const char *mail =
+        "Received: from mail.sender.test (mail.sender.test [198.51.100.7])"
+        " by mx.example.org; Fri, 14 Aug 2026 09:00:01 +0000\r\n"
+        "From: Bob Seller <bob@sender.test>\r\n"
+        "To: You <you@example.org>\r\n"
+        "Subject: Weekly offer\r\n"
+        "Date: Fri, 14 Aug 2026 09:00:00 +0000\r\n"
+        "Message-ID: <js1@sender.test>\r\n";
+    const QString dmarcPass = QStringLiteral("mx.example.org; spf=pass; dkim=pass; dmarc=pass");
+    const QString spfOnly = QStringLiteral("mx.example.org; spf=pass smtp.mailfrom=bulk.test");
+
+    check(SpamHeuristics::authResultsFromVerified(dmarcPass)
+              && !SpamHeuristics::authResultsFromVerified(spfOnly),
+          QStringLiteral("only dmarc/compauth pass verifies the From domain"));
+
+    // Verified junking: everything from the address, verified or not.
+    SpamHeuristics::Context verified;
+    verified.junkSender = SpamHeuristics::Context::JunkSenderVerified;
+    verified.authInfo = dmarcPass;
+    verified.authPassed = true;
+    const SpamHeuristics::Score v = SpamHeuristics::score(headOnly(mail), verified);
+    check(fired(v, "junk-sender") && v.verdict == SpamHeuristics::Verdict::Spam,
+          QStringLiteral("a verified junk sender is marked (%1)").arg(hitList(v)));
+
+    // ...and it beats Rule 0: the user's answer outranks having written to them.
+    SpamHeuristics::Context known = verified;
+    known.knownCorrespondent = true;
+    const SpamHeuristics::Score k = SpamHeuristics::score(headOnly(mail), known);
+    check(!k.exempt && fired(k, "junk-sender") && k.verdict == SpamHeuristics::Verdict::Spam,
+          QStringLiteral("a junked known contact is not exempted (%1, exempt %2)")
+              .arg(hitList(k)).arg(k.exempt));
+
+    // Unverified junking, new mail also unverified: fires (could be the same forger).
+    SpamHeuristics::Context faked;
+    faked.junkSender = SpamHeuristics::Context::JunkSenderUnverified;
+    faked.authInfo = spfOnly;
+    faked.authPassed = true;
+    const SpamHeuristics::Score f = SpamHeuristics::score(headOnly(mail), faked);
+    check(fired(f, "junk-sender") && f.verdict == SpamHeuristics::Verdict::Spam,
+          QStringLiteral("unverified junking catches unverified mail (%1)").arg(hitList(f)));
+
+    // Unverified junking, new mail DMARC-verified: the real owner goes free.
+    SpamHeuristics::Context real = faked;
+    real.authInfo = dmarcPass;
+    const SpamHeuristics::Score r = SpamHeuristics::score(headOnly(mail), real);
+    check(!fired(r, "junk-sender") && r.verdict != SpamHeuristics::Verdict::Spam,
+          QStringLiteral("the verified real owner is spared (%1)").arg(hitList(r)));
+    SpamHeuristics::Context realKnown = real;
+    realKnown.knownCorrespondent = true;
+    check(SpamHeuristics::score(headOnly(mail), realKnown).exempt,
+          QStringLiteral("…and keeps the known-contact exemption"));
+
+    // A dmarc=pass alongside a failure is not verification.
+    SpamHeuristics::Context mixed = faked;
+    mixed.authInfo = QStringLiteral("mx.example.org; dkim=fail; dmarc=pass");
+    mixed.authFailed = true;
+    check(fired(SpamHeuristics::score(headOnly(mail), mixed), "junk-sender"),
+          QStringLiteral("a pass beside a failure does not clear an unverified junking"));
+
+    // The user's own address is never condemned by it.
+    SpamHeuristics::Context own = verified;
+    own.ownAddresses = {QStringLiteral("bob@sender.test")};
+    check(!fired(SpamHeuristics::score(headOnly(mail), own), "junk-sender"),
+          QStringLiteral("never fires for the user's own address"));
+
+    // A rescue outranks it, and the junk folder owns mail already there.
+    SpamHeuristics::Context rescued = verified;
+    rescued.userNotSpam = true;
+    check(!fired(SpamHeuristics::score(headOnly(mail), rescued), "junk-sender"),
+          QStringLiteral("user-not-spam suppresses it"));
+    SpamHeuristics::Context inJunk = verified;
+    inJunk.inJunkFolder = true;
+    check(!fired(SpamHeuristics::score(headOnly(mail), inJunk), "junk-sender"),
+          QStringLiteral("silent inside the junk folder"));
+
+    // Nothing listed, nothing fires.
+    check(!fired(SpamHeuristics::score(headOnly(mail), {}), "junk-sender"),
+          QStringLiteral("an unlisted sender is untouched"));
+}
+
 void testEncodedHeaders()
 {
     // "РayРal alert" — Cyrillic Р in a Latin word, base64-encoded as mail
@@ -877,6 +962,202 @@ void testBodyRules()
     const SpamHeuristics::Score div = SpamHeuristics::score(m, {});
     check(fired(div, "text-html-divergence"),
           QStringLiteral("text-html-divergence fires (%1)").arg(hitList(div)));
+}
+
+/// The rules added after measuring what sat unmarked in real junk folders:
+/// cold outreach that authenticates, threads with itself and rotates names.
+void testOutreachRules()
+{
+    const char *followUp =
+        "Received: from out.whilesaas.test (out.whilesaas.test [198.51.100.9])"
+        " by mx.example.org; Fri, 14 Aug 2026 09:00:01 +0000\r\n"
+        "From: Evelyn <evelyn@whilesaas.test>\r\n"
+        "To: You <you@example.org>\r\n"
+        "Subject: Re: quick question\r\n"
+        "In-Reply-To: <first@whilesaas.test>\r\n"
+        "References: <first@whilesaas.test>\r\n"
+        "Date: Fri, 14 Aug 2026 09:00:00 +0000\r\n"
+        "Message-ID: <second@whilesaas.test>\r\n";
+
+    // --- thread-reply / unanswered-follow-up -------------------------------
+    SpamHeuristics::Context self;
+    self.authPassed = true;
+    self.followsOwnMailOnly = true;
+    const SpamHeuristics::Score nudge = SpamHeuristics::score(headOnly(followUp), self);
+    check(!fired(nudge, "thread-reply"),
+          QStringLiteral("a thread of the sender's own mail earns no thread-reply credit (%1)")
+              .arg(hitList(nudge)));
+    check(fired(nudge, "unanswered-follow-up"),
+          QStringLiteral("...and is scored as an unanswered follow-up"));
+    check(nudge.verdict != SpamHeuristics::Verdict::Spam,
+          QStringLiteral("...which cannot mark a message by itself (total %1)")
+              .arg(nudge.total));
+
+    SpamHeuristics::Context known = self;
+    known.knownCorrespondent = true;
+    known.authPassed = false; // not exempt, so the rule is actually reached
+    check(!fired(SpamHeuristics::score(headOnly(followUp), known), "unanswered-follow-up"),
+          QStringLiteral("someone you have written to may follow up"));
+
+    SpamHeuristics::Context familiar = self;
+    familiar.seenFromOrg = 400;
+    familiar.daysKnownOrg = 400;
+    check(!fired(SpamHeuristics::score(headOnly(followUp), familiar), "unanswered-follow-up"),
+          QStringLiteral("...and so may a domain with a history here"));
+
+    const QByteArray ticket = QByteArray(followUp) + "Auto-Submitted: auto-generated\r\n";
+    check(!fired(SpamHeuristics::score({ticket, {}, {}}, self), "unanswered-follow-up"),
+          QStringLiteral("a notification threading its own mail is not a follow-up"));
+    const QByteArray list = QByteArray(followUp) + "List-Id: <dev.lists.test>\r\n";
+    check(!fired(SpamHeuristics::score({list, {}, {}}, self), "unanswered-follow-up"),
+          QStringLiteral("...and neither is a mailing list"));
+
+    // --- junk-content-similar ---------------------------------------------
+    const QString first = QStringLiteral(
+        "Hi Daniel,\n\n"
+        "I came across your company while researching agencies in Bratislava this week.\n"
+        "We help teams like yours book thirty qualified meetings every single month.\n\n"
+        "Our clients typically see results within the first 14 days of the campaign.\n"
+        "Would you be open to a quick fifteen minute call sometime next Tuesday?\n\n"
+        "You can see what we do at https://whilesaas.test/t/abc123 whenever you like.\n\n"
+        "Best,\nEvelyn\n");
+    QString second = first;
+    second.replace(QStringLiteral("Hi Daniel,"), QStringLiteral("Hello Mr. Novak,"));
+    second.replace(QStringLiteral("14 days"), QStringLiteral("21 days"));
+    second.replace(QStringLiteral("abc123"), QStringLiteral("zzz999"));
+    second.replace(QStringLiteral("Best,\nEvelyn"), QStringLiteral("Cheers,\nLeona"));
+    const QStringList partsA = SpamHeuristics::contentParts(first);
+    const QStringList partsB = SpamHeuristics::contentParts(second);
+    check(partsA.size() >= SpamHeuristics::junkPartsMinimum,
+          QStringLiteral("a template body yields sentence fingerprints (%1)")
+              .arg(partsA.size()));
+    check(SpamHeuristics::contentHash(first) != SpamHeuristics::contentHash(second),
+          QStringLiteral("the re-sent template defeats the whole-body fingerprint"));
+    check(partsA == partsB,
+          QStringLiteral("...but its sentences are the same once names, numbers and links "
+                         "are out of the way"));
+    QString rewrapped = first;
+    rewrapped.replace(QStringLiteral(" agencies in"), QStringLiteral("\nagencies in"));
+    check(SpamHeuristics::contentParts(rewrapped) == partsA,
+          QStringLiteral("...wherever the line wrap falls"));
+    check(SpamHeuristics::contentParts(QStringLiteral("> ") + QString(first).replace(
+              QStringLiteral("\n"), QStringLiteral("\n> "))).isEmpty(),
+          QStringLiteral("quoted text is not fingerprinted"));
+    check(SpamHeuristics::contentParts(QStringLiteral(
+              "Thanks, see you on Thursday then. I will bring the contract with me."))
+              .isEmpty(),
+          QStringLiteral("a short note has no template to recognise"));
+    check(SpamHeuristics::junkPartsSimilar(4, 5) && !SpamHeuristics::junkPartsSimilar(3, 3)
+              && !SpamHeuristics::junkPartsSimilar(4, 12),
+          QStringLiteral("similar means at least four sentences and most of the message"));
+
+    SpamHeuristics::Message m;
+    m.head = QByteArray(plainHead());
+    SpamHeuristics::Context similar;
+    similar.authPassed = true; // the -8 it has to survive
+    similar.junkPartsTotal = 5;
+    similar.junkPartsMatched = 4;
+    const SpamHeuristics::Score near = SpamHeuristics::score(m, similar);
+    check(fired(near, "junk-content-similar") && near.verdict == SpamHeuristics::Verdict::Spam,
+          QStringLiteral("junk-content-similar marks an authenticated near-duplicate (%1)")
+              .arg(hitList(near)));
+    similar.junkContentMatch = true;
+    const SpamHeuristics::Score both = SpamHeuristics::score(m, similar);
+    check(fired(both, "junk-content-match") && !fired(both, "junk-content-similar"),
+          QStringLiteral("an exact match is reported once, not twice"));
+
+    // --- junk-sender-domain -------------------------------------------------
+    SpamHeuristics::Context domain;
+    domain.authInfo = QStringLiteral("mx.example.org; dmarc=pass header.from=sender.test");
+    domain.authPassed = true;
+    domain.junkDomainAddresses = 2;
+    domain.junkDomainVerified = 2;
+    const SpamHeuristics::Score dom = SpamHeuristics::score(headOnly(plainHead()), domain);
+    check(fired(dom, "junk-sender-domain") && dom.verdict == SpamHeuristics::Verdict::Spam,
+          QStringLiteral("two verified junked addresses condemn the domain (%1)")
+              .arg(hitList(dom)));
+    domain.junkDomainVerified = 0;
+    check(!fired(SpamHeuristics::score(headOnly(plainHead()), domain), "junk-sender-domain"),
+          QStringLiteral("unverified junkings spare mail that verifies as the domain's own"));
+    domain.authInfo.clear();
+    check(fired(SpamHeuristics::score(headOnly(plainHead()), domain), "junk-sender-domain"),
+          QStringLiteral("...and count against mail that does not"));
+    domain.junkDomainAddresses = 1;
+    check(!fired(SpamHeuristics::score(headOnly(plainHead()), domain), "junk-sender-domain"),
+          QStringLiteral("one junked address is not a domain"));
+    SpamHeuristics::Context ownDomain;
+    ownDomain.ownAddresses = {QStringLiteral("me@sender.test")};
+    ownDomain.junkDomainAddresses = 5;
+    check(!fired(SpamHeuristics::score(headOnly(plainHead()), ownDomain), "junk-sender-domain"),
+          QStringLiteral("never for your own domain"));
+    SpamHeuristics::Context freemail;
+    freemail.junkDomainAddresses = 5;
+    freemail.junkDomainVerified = 5;
+    const SpamHeuristics::Score gmail = SpamHeuristics::score(
+        headOnly("Received: from mail-x.google.com (mail-x.google.com [198.51.100.7])"
+                 " by mx.example.org; Fri, 14 Aug 2026 09:00:01 +0000\r\n"
+                 "From: Jana <jana@gmail.com>\r\n"
+                 "To: You <you@example.org>\r\n"
+                 "Subject: Lunch\r\n"
+                 "Date: Fri, 14 Aug 2026 09:00:00 +0000\r\n"
+                 "Message-ID: <a1@mail.gmail.com>\r\n"),
+        freemail);
+    check(!fired(gmail, "junk-sender-domain"),
+          QStringLiteral("never for a freemail domain"));
+
+    // --- gibberish-sender ---------------------------------------------------
+    const QStringList generated = {
+        QStringLiteral("xtuej2h7@wizcbwvz.com"), QStringLiteral("gypyy2y@bwibrg.com"),
+        QStringLiteral("a87xwpvio@chestercountyhouses.com"),
+        QStringLiteral("q01092583797@gmail.com"), QStringLiteral("c806476@fotofidelity.cz"),
+        QStringLiteral("hello@wizcbwvz.com")};
+    for (const QString &addr : generated) {
+        check(SpamHeuristics::looksGenerated(addr),
+              QStringLiteral("%1 looks machine-generated").arg(addr));
+    }
+    const QStringList chosen = {
+        QStringLiteral("jana.novakova@firma.sk"), QStringLiteral("jana1987@gmail.com"),
+        QStringLiteral("stvrtok@zmrzlina.sk"), QStringLiteral("info@angstrom.de"),
+        QStringLiteral("no-reply@github.com"), QStringLiteral("leahroot001@gmail.com"),
+        QStringLiteral("no-reply-sjkrmossia_yn1zdugdw3w@mail.sender.test"),
+        QStringLiteral("bounce+a1b2c3d4e5@lists.sender.test"),
+        QStringLiteral("objednavky@nay.sk"), QStringLiteral("support@3m.com"),
+        QStringLiteral("peter.schwarzkopf@rhythm.co.uk"), QStringLiteral("tomas.krcmar@vsb.cz")};
+    for (const QString &addr : chosen) {
+        check(!SpamHeuristics::looksGenerated(addr),
+              QStringLiteral("%1 is an address somebody chose").arg(addr));
+    }
+    const char *gibberishHead =
+        "Received: from mta.wizcbwvz.test (mta.wizcbwvz.test [198.51.100.9])"
+        " by mx.example.org; Fri, 14 Aug 2026 09:00:01 +0000\r\n"
+        "From: Support <xtuej2h7@wizcbwvz.test>\r\n"
+        "To: You <you@example.org>\r\n"
+        "Subject: Your parcel\r\n"
+        "Date: Fri, 14 Aug 2026 09:00:00 +0000\r\n"
+        "Message-ID: <q1@wizcbwvz.test>\r\n";
+    const SpamHeuristics::Score gib = SpamHeuristics::score(headOnly(gibberishHead), {});
+    check(fired(gib, "gibberish-sender") && gib.verdict == SpamHeuristics::Verdict::Ham,
+          QStringLiteral("gibberish-sender fires and decides nothing alone (%1)")
+              .arg(hitList(gib)));
+    const QByteArray gibList = QByteArray(gibberishHead) + "List-Id: <news.wizcbwvz.test>\r\n";
+    check(!fired(SpamHeuristics::score({gibList, {}, {}}, {}), "gibberish-sender"),
+          QStringLiteral("...and stays out of list mail"));
+
+    // --- koi8-r ---------------------------------------------------------------
+    check(SpamHeuristics::decodeHeaderWords(QStringLiteral("=?koi8-r?B?8NLJ18XU?="))
+              == QString::fromUtf8("Привет"),
+          QStringLiteral("a koi8-r encoded word decodes to Cyrillic"));
+    const SpamHeuristics::Score koi = SpamHeuristics::score(
+        headOnly("Received: from mail.sender.test (mail.sender.test [198.51.100.7])"
+                 " by mx.example.org; Fri, 14 Aug 2026 09:00:01 +0000\r\n"
+                 "From: Sender <s@sender.test>\r\n"
+                 "To: You <you@example.org>\r\n"
+                 "Subject: =?KOI8-R?B?8NLJ18XU?=\r\n"
+                 "Date: Fri, 14 Aug 2026 09:00:00 +0000\r\n"
+                 "Message-ID: <k1@sender.test>\r\n"),
+        {});
+    check(fired(koi, "cyrillic-script"),
+          QStringLiteral("...so cyrillic-script sees a koi8-r subject (%1)").arg(hitList(koi)));
 }
 
 /// The link group must not let a message accumulate its way to a verdict: a
@@ -1781,6 +2062,8 @@ int main(int argc, char **argv)
     testListMailLinksAreExempt();
     testBodyRules();
     testJunkContentMatch();
+    testOutreachRules();
+    testJunkSender();
     testLinkGroupIsCapped();
     testHamStaysUnmarked();
     testKnownCorrespondentExemption();

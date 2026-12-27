@@ -33,6 +33,22 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.9.1" date="2026-12-27" type="stable">
+      <description>
+        <ul>
+          <li>Deleting several messages in a row no longer brings some of
+              them back or marks read mail unread again.</li>
+          <li>The reading pane always shows the highlighted message.</li>
+          <li>Moving mail to spam teaches the filter the sender, the
+              sender's domain and the wording, so reworded copies are
+              caught too.</li>
+          <li>A stranger following up on their own unanswered mail no
+              longer counts as a conversation.</li>
+          <li>Russian subjects in the KOI8 character sets are read
+              correctly.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.9.0" date="2026-11-15" type="stable">
       <description>
         <ul>

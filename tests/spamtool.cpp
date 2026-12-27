@@ -13,6 +13,9 @@
 //   ./spamtool --auth-submitted msg.eml     ...or came in through your own server's login (auth=pass)
 //   ./spamtool --junk msg.eml               score as if it sat in the Junk folder
 //   ./spamtool --junk-content msg.eml       score as if its text matched junked mail
+//   ./spamtool --junk-parts 4/5 msg.eml     ...or 4 of its 5 sentences did (near-duplicate)
+//   ./spamtool --junk-domain 2 msg.eml      score as if 2 other addresses at the domain were junked
+//   ./spamtool --follow-up msg.eml          score as a follow-up to the sender's own unanswered mail
 //   ./spamtool --crypto 2 msg.eml           score as OpenPGP signed (1 enc, 2 sig, 3 both)
 //   ./spamtool --familiar-tld sk            score as if your own mail goes to .sk
 //   ./spamtool --quiet ...                  totals only, no per-message lines
@@ -493,6 +496,21 @@ int main(int argc, char **argv)
         // table behind it to be looked up in.
         else if (arg == QLatin1String("--junk-content"))
             base.junkContentMatch = true;
+        // --junk-parts 4/5: four of its five sentences are in junked mail.
+        else if (arg == QLatin1String("--junk-parts")) {
+            const QString v = next();
+            base.junkPartsMatched = v.section(QLatin1Char('/'), 0, 0).toInt();
+            base.junkPartsTotal = v.section(QLatin1Char('/'), 1, 1).toInt();
+        }
+        // --junk-domain 2: that many other addresses at the domain were junked
+        // (counted as verified; add --junk-domain-unverified to say they were not).
+        else if (arg == QLatin1String("--junk-domain")) {
+            base.junkDomainAddresses = next().toInt();
+            base.junkDomainVerified = base.junkDomainAddresses;
+        } else if (arg == QLatin1String("--junk-domain-unverified"))
+            base.junkDomainVerified = 0;
+        else if (arg == QLatin1String("--follow-up"))
+            base.followsOwnMailOnly = true;
         else if (arg == QLatin1String("--crypto"))
             base.crypto = next().toInt();
         // Simulated sender-domain history, the way --auth-pass simulates a

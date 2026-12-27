@@ -255,13 +255,37 @@ int main(int argc, char **argv)
     const qint64 orphanId =
         store.appendJournalOp(flagOp(QStringLiteral("Inbox2"), {"32"}, {32}, true));
 
+    // Queued behind the move, in the same folder, about a message the move
+    // never touched: deleting one mail and then opening the next is exactly
+    // this, and it must come through the move's confirmation untouched.
+    const qint64 bystanderId =
+        store.appendJournalOp(flagOp(QStringLiteral("Inbox2"), {"33"}, {33}, true));
+
     QHash<QString, MailStore::MovedMessage> moved;
     moved.insert(QStringLiteral("31"), {QStringLiteral("501"), 501});
     QList<MailStore::JournalOp> unnameable = store.rewriteJournalIds(
-        account, moveId, QStringLiteral("Inbox2"), QStringLiteral("Done"), moved);
+        account, moveId, QStringLiteral("Inbox2"), QStringLiteral("Done"),
+        QStringList{"31", "32"}, moved);
     check(unnameable.size() == 1 && unnameable.first().id == orphanId,
           QStringLiteral("a message the server did not rename cannot be addressed again"));
+    // And with no rename table at all, which is what every backend reports
+    // today: still only the ops about the moved messages are lost.
+    {
+        const QList<MailStore::JournalOp> lost = store.rewriteJournalIds(
+            account, moveId, QStringLiteral("Inbox2"), QStringLiteral("Done"),
+            QStringList{"31", "32"}, {});
+        check(std::none_of(lost.cbegin(), lost.cend(),
+                           [bystanderId](const MailStore::JournalOp &op) {
+                               return op.id == bystanderId;
+                           }),
+              QStringLiteral("an op about another message is not lost with the move"));
+    }
     for (const MailStore::JournalOp &op : store.journalOps(account)) {
+        if (op.id == bystanderId) {
+            check(op.folder == QStringLiteral("Inbox2")
+                      && op.remoteIds == QStringList{QStringLiteral("33")},
+                  QStringLiteral("…and stays addressed to where its message still is"));
+        }
         if (op.id != followerId)
             continue;
         check(op.folder == QStringLiteral("Done"),

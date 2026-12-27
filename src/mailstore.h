@@ -74,11 +74,13 @@ public:
     /// borrows the client's parser through it (MailClient::rawBodyHash). A
     /// caller without one leaves that step unfinished, to resume on a launch
     /// that has it; latching it done instead would silently skip the backfill
-    /// for good.
+    /// for good. \a bodyParts is the same loan for the junk_parts1 seed
+    /// (SpamHeuristics::contentParts()), on the same terms.
     static void runMigration(QSqlDatabase &db, const Migration &step, const QString &account,
                              const std::function<void(int)> &progress,
                              const std::function<bool()> &cancelled,
-                             const std::function<QString(const QByteArray &)> &bodyHash = {});
+                             const std::function<QString(const QByteArray &)> &bodyHash = {},
+                             const std::function<QStringList(const QByteArray &)> &bodyParts = {});
 
     QStringList cachedFolders(const QString &account);
     void storeFolders(const QString &account, const QStringList &folders);
@@ -590,6 +592,11 @@ public:
     /// angle brackets stripped. Answers "is this a reply to something in my
     /// mailbox?" for a whole FETCH batch at once, over idx_messages_msgid.
     QSet<QString> knownMessageIds(const QSet<QString> &msgids);
+    /// The same lookup with who wrote each one: Message-ID -> the From values
+    /// of the cached messages carrying it (more than one when the same mail
+    /// sits in two folders). What tells a reply to the user's own mail from a
+    /// sender "replying" to themselves.
+    QHash<QString, QStringList> messageIdSenders(const QSet<QString> &msgids);
 
     /// Records — or withdraws — the user's explicit "this person is not spam".
     ///
@@ -603,6 +610,14 @@ public:
     /// known-contact-spoofed — accepted deliberately, because the alternative is
     /// a "Not spam" button that does not work on the mail it is pressed on.
     void setNotSpamSender(const QString &address, bool notSpam);
+    /// The junk-sender list: addresses the user moved to spam. \a verified says
+    /// the junked message's From was DMARC-verified (sticky once set — see
+    /// SpamHeuristics::Context::JunkSender). \a junk false removes the entry,
+    /// which a rescue or "Not spam" does.
+    void setJunkSender(const QString &address, bool junk, bool verified = false);
+    /// The subset of \a addresses on that list, normalized, with each one's
+    /// verified flag. Batched per FETCH like notSpamSenders().
+    QHash<QString, bool> junkSenders(const QSet<QString> &addresses);
 
     // --- emoji reactions ---------------------------------------------------
     struct ReactionRow {
@@ -637,6 +652,15 @@ public:
     /// pulled back out must stop matching, or the correction never sticks.
     void removeJunkContentHash(const QString &hash);
     bool junkContentHashKnown(const QString &hash);
+    /// The corpus cut into sentences (SpamHeuristics::contentParts()), for
+    /// the near-duplicate rule: learned and forgotten by the same gestures.
+    void addJunkContentParts(const QStringList &hashes);
+    void removeJunkContentParts(const QStringList &hashes);
+    /// How many of \a hashes are in it.
+    int junkContentPartsKnown(const QStringList &hashes);
+    /// The junk-sender list grouped by organizational domain, for the domains
+    /// in \a orgs: domain -> address -> verified. Batched per FETCH.
+    QHash<QString, QHash<QString, bool>> junkSendersByDomain(const QSet<QString> &orgs);
     /// The subset of \a addresses on that list, normalized. Batched per FETCH
     /// like knownCorrespondents(), which it is scored alongside.
     QSet<QString> notSpamSenders(const QSet<QString> &addresses);
@@ -813,8 +837,13 @@ public:
     /// any of \a moved's keys in \a from are re-pointed at \a to and renamed to
     /// what the destination calls them. A message with no entry can no longer be
     /// named at all — the ops naming it are returned so the caller retires them.
+    ///
+    /// \a movedIds is what the move relocated, as \a from named them. An op
+    /// naming none of them is a bystander — another message's delete, another
+    /// message's read mark — and is left exactly as it is.
     QList<JournalOp> rewriteJournalIds(const QString &account, qint64 afterId,
                                        const QString &from, const QString &to,
+                                       const QStringList &movedIds,
                                        const QHash<QString, MovedMessage> &moved);
 
     // --- the outbox ---------------------------------------------------------

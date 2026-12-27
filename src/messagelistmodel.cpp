@@ -563,6 +563,11 @@ QString MessageListModel::fromAt(int row) const
     return (row >= 0 && row < m_rows.size()) ? m_all.at(m_rows.at(row)).from : QString();
 }
 
+QString MessageListModel::authInfoAt(int row) const
+{
+    return (row >= 0 && row < m_rows.size()) ? m_all.at(m_rows.at(row)).authInfo : QString();
+}
+
 QString MessageListModel::msgidAt(int row) const
 {
     return (row >= 0 && row < m_rows.size()) ? m_all.at(m_rows.at(row)).msgid : QString();

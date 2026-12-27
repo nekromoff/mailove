@@ -236,6 +236,8 @@ public:
     void setCrypto(qint64 uid, int kind);
     /// Raw From header of a visible row, display name included.
     QString fromAt(int row) const;
+    /// Trusted Authentication-Results of a visible row, as the header pass kept it.
+    QString authInfoAt(int row) const;
     /// The row's Message-ID as the header sync recorded it (angle brackets
     /// stripped); empty when the message carries none.
     QString msgidAt(int row) const;

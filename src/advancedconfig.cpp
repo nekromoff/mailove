@@ -377,6 +377,10 @@ const AdvancedConfig::Knob kSchema[] = {
      "The sender's domain mixes alphabets inside one name — a lookalike domain."},
     {"spamrules/from-ip-literal", Type::Int, 25, -999, 999, Reload::Live,
      "The sender's address is a bare IP address instead of a domain name."},
+    {"spamrules/gibberish-sender", Type::Int, 15, -999, 999, Reload::Live,
+     "The sender's address looks machine-generated: digits mixed into the letters, a serial "
+     "number, or a run of consonants no language produces. Only for strangers writing "
+     "directly; too low to mark anything by itself."},
     {"spamrules/hacked-php-url", Type::Int, 15, -999, 999, Reload::Live,
      "A link calls a PHP script with several long random codes — the shape of mail sent "
      "through a hacked website. Capped with the other link rules."},
@@ -389,13 +393,28 @@ const AdvancedConfig::Knob kSchema[] = {
      "The message body contains a password box. A real sign-in page never is one."},
     {"spamrules/image-only", Type::Int, 12, -999, 999, Reload::Live,
      "Nearly the whole message is one image, with no text a filter could read."},
-    {"spamrules/junk-content-match", Type::Int, 50, -999, 999, Reload::Live,
+    {"spamrules/junk-content-match", Type::Int, 60, -999, 999, Reload::Live,
      "The plain-text body is identical to a message you moved to spam — the same "
-     "campaign under a fresh envelope. Decisive at the default threshold."},
+     "campaign under a fresh envelope. Decisive, and above what an authentication pass "
+     "takes back."},
+    {"spamrules/junk-content-similar", Type::Int, 60, -999, 999, Reload::Live,
+     "Most of the message's sentences are word for word from mail you moved to spam — the "
+     "same template with the greeting or a line changed. Needs at least four long sentences "
+     "and 60% of the message to match. Decisive, and above what an authentication pass "
+     "takes back."},
     {"spamrules/junk-folder", Type::Int, 999, -999, 999, Reload::Live,
      "The message is already in a junk folder. Far above the threshold on purpose: it is "
      "a decision you or your server made, not a guess. 0 makes junk folders score like "
      "any other."},
+    {"spamrules/junk-sender", Type::Int, 100, -999, 999, Reload::Live,
+     "You moved mail from this address to spam before. If that mail was DMARC-verified, "
+     "everything from the address counts; if not (the address may have been forged), only "
+     "mail that is not DMARC-verified either. Twice the threshold, so ham credit cannot "
+     "outweigh your own verdict."},
+    {"spamrules/junk-sender-domain", Type::Int, 60, -999, 999, Reload::Live,
+     "You moved mail from two or more other addresses at this domain to spam. Verified "
+     "junkings count against everything from the domain; unverified ones only against mail "
+     "that is not DMARC-verified either. Never for freemail domains or your own."},
     {"spamrules/known-contact", Type::Int, -15, -999, 999, Reload::Live,
      "Somebody you have written to, but the receiving server did not authenticate the "
      "message as theirs. Credit, not an exemption: the exemption needs a pass, because "
@@ -458,8 +477,12 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spamrules/text-html-divergence", Type::Int, 10, -999, 999, Reload::Live,
      "The plain-text copy is nearly empty while the formatted one is not."},
     {"spamrules/thread-reply", Type::Int, -30, -999, 999, Reload::Live,
-     "A reply inside a conversation already in your mailbox — which a stranger cannot "
-     "fake, since it needs a Message-ID you received."},
+     "A reply to mail you wrote, or to somebody else's mail in your mailbox — which a "
+     "stranger cannot fake, since it needs a Message-ID they never saw. A sender "
+     "referencing only their own earlier mail does not count."},
+    {"spamrules/unanswered-follow-up", Type::Int, 20, -999, 999, Reload::Live,
+     "A stranger following up on their own earlier mail, in a thread you never replied to. "
+     "Not for lists, notifications or domains you have a history with."},
     {"spamrules/undisclosed-recipients", Type::Int, 6, -999, 999, Reload::Live,
      "The message names no recipient at all."},
     {"spamrules/unfamiliar-tld", Type::Int, 15, -999, 999, Reload::Live,

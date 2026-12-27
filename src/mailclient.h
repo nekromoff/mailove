@@ -522,6 +522,10 @@ public:
     Q_INVOKABLE void connectAccount();
     Q_INVOKABLE void openFolder(const QString &mailBox);
     Q_INVOKABLE void fetchMessage(int row);
+    /// The uid the reading pane was last asked to show (-1: nothing). The list
+    /// compares it with the row under its cursor after every model change, so
+    /// the two cannot stay apart whatever moved the cursor.
+    Q_INVOKABLE qint64 readingUid() const;
     /// Opens the message at \a row in its own top-level window: fetches it
     /// (cache or server) and emits messageWindowReady() with a fresh
     /// MessageContext once it is presentable.
@@ -1312,9 +1316,11 @@ private:
                      const QByteArray &head,
                      const QSet<QString> &knownSenders,
                      const QHash<QString, MailStore::DomainHistory> &orgHistory,
-                     const QSet<QString> &knownMsgIds,
+                     const QHash<QString, QStringList> &msgIdSenders,
+                     const QHash<QString, QHash<QString, bool>> &junkDomains,
                      const QSet<QString> &userCleared,
                      const QSet<QString> &notSpamSenders,
+                     const QHash<QString, bool> &junkSenders,
                      const MailStore::SentTldProfile &tldProfile);
     /// Scores a message again now that its body is in hand, and stores the
     /// result as verdict state 2.
@@ -1355,7 +1361,8 @@ private:
                                            const QByteArray &head,
                                            const QSet<QString> &knownSenders,
                                            const QHash<QString, MailStore::DomainHistory> &orgHistory,
-                                           const QSet<QString> &knownMsgIds,
+                                           const QHash<QString, QStringList> &msgIdSenders,
+                                           const QHash<QString, QHash<QString, bool>> &junkDomains,
                                            const MailStore::SentTldProfile &tldProfile) const;
     /// Every address this account receives at, normalized. Read by the
     /// "addressed to nobody you are" rule, which stays silent when it is empty.
@@ -1403,6 +1410,18 @@ private:
     /// rawBodyHash() of the cached body of \a uid in the selected folder.
     /// Empty when no body is cached — a message junked unread teaches nothing.
     QString cachedBodyHash(qint64 uid);
+    /// SpamHeuristics::contentParts() through the same pipeline, for the
+    /// near-duplicate rule and its junk_parts1 seed.
+    static QStringList rawBodyParts(const QByteArray &raw);
+    /// Teaches (\a junk) or unteaches the junk-content corpus the cached body
+    /// of \a uid in the selected folder — both the whole-text fingerprint and
+    /// the sentence ones, so the two can never disagree about a message.
+    void learnJunkContent(qint64 uid, bool junk);
+    /// What moving \a rows (visible rows of the open folder) to spam teaches,
+    /// by button or by drag: withdraws any "not spam" for their senders and
+    /// puts them on the junk-sender list, noting whether each message's From
+    /// was DMARC-verified. The user's own addresses are never listed.
+    void learnJunkSenders(const QVariantList &rows);
     /// True when \a accountKey names an imported archive rather than a server
     /// account. Spam scoring is skipped for those entirely — see scoresSpamIn().
     bool isLocalAccountKey(const QString &accountKey) const;

@@ -223,8 +223,15 @@ int main(int argc, char **argv)
     const auto hasher = [](const QByteArray &raw) {
         return SpamHeuristics::contentHash(QString::fromUtf8(raw));
     };
+    // And the sentence-level seed (junk_parts1) borrows a second function on
+    // the same terms. One stand-in "sentence" per body is enough to show the
+    // walk reaches the right folders and writes the right table.
+    const auto splitter = [](const QByteArray &raw) {
+        const QString h = SpamHeuristics::contentHash(QString::fromUtf8(raw));
+        return h.isEmpty() ? QStringList() : QStringList{h.left(16)};
+    };
     for (const auto &s : steps)
-        MailStore::runMigration(db, s, account, progress, never, hasher);
+        MailStore::runMigration(db, s, account, progress, never, hasher, splitter);
 
     check(reports > 0,
           QStringLiteral("the steps report progress, so the modal can show a bar and an estimate"));
@@ -289,6 +296,11 @@ int main(int argc, char **argv)
               SpamHeuristics::contentHash(QString::fromUtf8(withAttachment))),
           QStringLiteral("…and inbox mail taught it nothing"));
 
+    check(count(db, QStringLiteral("SELECT COUNT(*) FROM junk_content_parts")) == 1,
+          QStringLiteral("the sentence seed learned the junk folder too, once per sentence"));
+    check(flags.contains(QLatin1String("junk_parts1")),
+          QStringLiteral("…as a step of its own, so an already-seeded cache still runs it"));
+
     // --- and never again ---------------------------------------------------
 
     out() << "idempotence" << Qt::endl;
@@ -297,7 +309,7 @@ int main(int argc, char **argv)
           QStringLiteral("nothing is pending once they have run"));
     const qint64 settled = count(db, QStringLiteral("SELECT COUNT(*) FROM messages"));
     for (const auto &s : steps)
-        MailStore::runMigration(db, s, account, progress, never, hasher);
+        MailStore::runMigration(db, s, account, progress, never, hasher, splitter);
     check(count(db, QStringLiteral("SELECT COUNT(*) FROM messages")) == settled,
           QStringLiteral("running them a second time changes nothing"));
     check(count(db, QStringLiteral(

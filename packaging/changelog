@@ -1,3 +1,42 @@
+mailove (3.9.1) unstable; urgency=medium
+
+  * Confirming one delete or move no longer rolls back the other changes
+    queued behind it in the same folder. Every later delete and read
+    mark, for other messages, was retired as "moved before this could
+    be applied": deleted mail came back, read mail turned unread and
+    the list reloaded under the cursor. Only changes naming the moved
+    message itself are affected now.
+  * The reading pane can no longer stay on a different message than
+    the highlighted row. After every list change the two are compared
+    and the pane reloaded if they differ. Deleting a message records
+    the one the cursor landed on rather than the one that left.
+  * Spam: moving mail to spam now remembers the sender (junk-sender).
+    A sender verified by DMARC is marked from then on; an unverified
+    one only while its mail stays unverified, so a forged address does
+    not condemn its real owner. Taking mail out of spam forgets it.
+  * Spam: two or more junked addresses at one domain mark the rest of
+    that domain (junk-sender-domain). Never freemail domains or your
+    own.
+  * Spam: near-duplicates of junked mail are recognised sentence by
+    sentence (junk-content-similar), so a template with another name
+    in the greeting or a changed line still matches. The spam folders
+    are read once to learn their wording.
+  * Spam: junk-content-match is weighted 60 instead of 50. An
+    authentication pass took 8 back and left an exact copy of junked
+    mail unmarked.
+  * Spam: thread-reply credit needs an earlier message written by you
+    or by a third party. A sender "replying" to their own unanswered
+    mail no longer earns it and, when a stranger, is scored instead
+    (unanswered-follow-up).
+  * Spam: machine-generated sender addresses count as a weak signal
+    (gibberish-sender).
+  * Spam: koi8-r and koi8-u subjects and names are decoded, so the
+    Cyrillic rule sees them.
+  * About lists KCodecs, Cyrus SASL, libkdexoauth2, libgpg-error and
+    Qt SVG.
+
+ -- dusoft <dusoft@staznosti.sk>  Sun, 27 Dec 2026 06:53:29 +0100
+
 mailove (3.9.0) unstable; urgency=medium
 
   * Emoji reactions. React (default shortcut E, or the message menu)

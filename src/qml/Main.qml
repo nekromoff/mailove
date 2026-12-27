@@ -3293,6 +3293,43 @@ Kirigami.ApplicationWindow {
                                     property bool resetRestorePending: false
                                     property bool layoutRestorePending: false
 
+                                    // The invariant everything above and below is
+                                    // trying to keep, checked directly: the reading
+                                    // pane shows the message under the cursor. Each
+                                    // path that moves the cursor reasons about
+                                    // whether a fetch is needed, and each has been
+                                    // wrong at least once — a restore that found
+                                    // the remembered uid on a row the pane was not
+                                    // showing left the highlight on one message and
+                                    // the pane on its neighbour, with nothing left
+                                    // to notice. This runs after every model change
+                                    // and asks the only question that matters.
+                                    //
+                                    // One attempt per message: a fetch that cannot
+                                    // present (offline, not cached) leaves the pane
+                                    // empty, and asking again on every sync would
+                                    // only repeat the failure.
+                                    property real reconcileTriedUid: -1
+                                    function scheduleReconcile() {
+                                        Qt.callLater(reconcilePane)
+                                    }
+                                    function reconcilePane() {
+                                        if (messageList.currentIndex < 0 || messageList.count <= 0)
+                                            return
+                                        const uid = Mail.messageModel.uidAt(messageList.currentIndex)
+                                        if (uid < 0 || Mail.readingUid() === uid)
+                                            return
+                                        // The cursor is the truth, so it is also
+                                        // what a later restore must follow.
+                                        messageList.openedUid = uid
+                                        if (fetchDebounce.running || uid === messageList.reconcileTriedUid)
+                                            return
+                                        messageList.reconcileTriedUid = uid
+                                        console.warn("mailove: reading pane showed uid", Mail.readingUid(),
+                                                     "under the cursor on uid", uid, "- reloading")
+                                        fetchDebounce.restart()
+                                    }
+
                                     function scheduleResetRestore() {
                                         // A reconnect storm resets the model once per reopen; coalesce
                                         // them into a single restore per event-loop turn.
@@ -3357,6 +3394,9 @@ Kirigami.ApplicationWindow {
                                         // during a reconnect, all on the GUI thread.
                                         if (row < 0)
                                             fetchDebounce.restart()
+                                        // "Found" only says the remembered uid has a
+                                        // row, not that the pane is showing it.
+                                        messageList.scheduleReconcile()
                                     }
 
                                     function scheduleLayoutRestore() {
@@ -3410,6 +3450,7 @@ Kirigami.ApplicationWindow {
                                                       messageList.count,
                                                       "uid", messageList.openedUid,
                                                       "-> row", messageList.currentIndex)
+                                        messageList.scheduleReconcile()
                                     }
 
                                     // Row indexes shift on re-sort/search — selections
@@ -3477,6 +3518,7 @@ Kirigami.ApplicationWindow {
                                                     fetchDebounce.restart()
                                             }
                                             messageList.selectionRev++
+                                            messageList.scheduleReconcile()
                                             // Results reconcile in place while a search
                                             // runs, and an insert above the viewport
                                             // re-anchors the view on the rows it was
@@ -3524,6 +3566,15 @@ Kirigami.ApplicationWindow {
                                                     viewer.clear()
                                                 } else if (messageList.currentIndex === target) {
                                                     // Same number, new message → force a fetch.
+                                                    // No cursor change fires for it, so the
+                                                    // uid is recorded here: left on the
+                                                    // deleted message, a rollback that brought
+                                                    // that message back would have the next
+                                                    // restore park the cursor on it while the
+                                                    // pane went on showing this one.
+                                                    const landed = Mail.messageModel.uidAt(target)
+                                                    if (landed >= 0)
+                                                        messageList.openedUid = landed
                                                     Mail.fetchMessage(target)
                                                 } else {
                                                     messageList.currentIndex = target
@@ -3534,6 +3585,7 @@ Kirigami.ApplicationWindow {
                                                 // keep the highlight in the right place.
                                                 messageList.currentIndex = cur - shift
                                             }
+                                            messageList.scheduleReconcile()
                                         }
                                     }
 
@@ -3622,6 +3674,7 @@ Kirigami.ApplicationWindow {
                                             const uid = Mail.messageModel.uidAt(currentIndex)
                                             if (uid >= 0)
                                                 openedUid = uid
+                                            reconcileTriedUid = -1
                                             // Trace, not info: this fires on every cursor
                                             // move, so at key-repeat rate an unconditional
                                             // log is string formatting and terminal I/O

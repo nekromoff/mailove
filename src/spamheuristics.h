@@ -157,7 +157,20 @@ struct Context {
     ///
     /// A strong ham signal, and one that cannot be forged usefully — a spammer
     /// would have to know a Message-ID from the user's own mailbox to claim it.
+    ///
+    /// With one exception, which the caller must rule out before setting this:
+    /// the sender's *own* earlier mail. Anybody knows the Message-IDs of what
+    /// they sent, so the second message of an outreach sequence names the
+    /// first in References as a matter of course. Only an ancestor written by
+    /// the user, or by a third party, is something a stranger could not have
+    /// known — see \a followsOwnMailOnly for the other case.
     bool inReplyToKnown = false;
+    /// The message references mail already in the cache, and every such
+    /// ancestor came from this same sender (or the same organization): a
+    /// "reply" in a thread nobody else has taken part in. Mutually exclusive
+    /// with \a inReplyToKnown. Scored only for a stranger, and never for
+    /// list or notification mail, which threads its own messages by design.
+    bool followsOwnMailOnly = false;
 
     /// PgpMime::StoredKind — 0 none, 1 encrypted, 2 signed, 3 both. Taken as a
     /// strong ham signal without checking the key: at list-build time no
@@ -173,6 +186,39 @@ struct Context {
     /// owns that fact, and a junked message would otherwise match its own
     /// fingerprint.
     bool junkContentMatch = false;
+    /// The near-duplicate form of the same question. contentParts() cuts the
+    /// body into sentence fingerprints; \a junkPartsTotal is how many this
+    /// message has and \a junkPartsMatched how many of them appear in mail the
+    /// user moved to spam (MailStore::junkContentPartsKnown()). A template
+    /// re-sent with another name in the greeting changes one sentence and
+    /// keeps the rest, which the whole-body hash above cannot see. Body-pass
+    /// only and never set inside junk, for the same reasons.
+    int junkPartsTotal = 0;
+    int junkPartsMatched = 0;
+
+    /// How many distinct addresses at the From address's organizational
+    /// domain the user has moved to spam (MailStore::junkSenderDomainCounts()),
+    /// and how many of those were DMARC-verified when junked. The address
+    /// being scored is not counted — that is \a junkSender's question. Left at
+    /// zero for a freemail domain, where the "organization" is millions of
+    /// unrelated people.
+    int junkDomainAddresses = 0;
+    int junkDomainVerified = 0;
+
+    /// The From address is one the user has moved to spam before
+    /// (MailStore::junkSenders()), and how much that verdict knew about who
+    /// really sent it. See JunkSender and the junk-sender rule.
+    enum JunkSender {
+        JunkSenderNone = 0,
+        /// The junked message's From was not DMARC-verified: the address may
+        /// have been forged, so the verdict only holds against mail that is
+        /// not verified either — the real owner of the address goes free.
+        JunkSenderUnverified = 1,
+        /// The junked message's From was DMARC-verified: that address really
+        /// sent spam, and everything from it is junk from now on.
+        JunkSenderVerified = 2,
+    };
+    int junkSender = JunkSenderNone;
 
     /// The message is sitting in a junk/spam folder.
     ///
@@ -283,6 +329,12 @@ bool authResultsArcPassed(const QString &value);
 /// Context::authSubmitted: it says who logged in, not whose domain this is,
 /// so authResultsPassed() deliberately does not read it.
 bool authResultsSubmitted(const QString &value);
+/// True when a trusted dmarc=pass or compauth=pass vouches for the *From*
+/// domain itself. Narrower than authResultsPassed() on purpose: spf=pass and
+/// dkim=pass speak for whatever envelope or signing domain the sender chose,
+/// which a forger of the From address picks too. This is the test that tells a
+/// real sender apart from someone wearing their address (see junk-sender).
+bool authResultsFromVerified(const QString &value);
 
 /// The bare addr-spec of a From/Reply-To style header value, lowercased and
 /// with any +tag stripped. Empty when the value carries no address.
@@ -309,6 +361,31 @@ QString organizationalDomainOf(const QString &address);
 /// never hash on their own. Empty for text too short to be distinctive: the
 /// hash of nothing would match every other empty body.
 QString contentHash(const QString &text);
+/// The same body cut into sentence fingerprints, for near-duplicate matching:
+/// quoted lines dropped, addresses, links and digits blanked, each remaining
+/// sentence of a distinctive length hashed on its own (16 hex digits),
+/// de-duplicated. Empty when fewer than junkPartsMinimum sentences survive —
+/// a body that short has no template to recognise. Like contentHash(), both
+/// the corpus and the lookup must come through this one function.
+QStringList contentParts(const QString &text);
+/// Fewest sentence fingerprints a body needs before the near-duplicate rule
+/// will learn from it or judge it, and fewest that must match.
+inline constexpr int junkPartsMinimum = 4;
+/// Whether \a matched of \a total sentence fingerprints is a near-duplicate.
+/// One function so the scorer and anything reporting on it agree.
+bool junkPartsSimilar(int matched, int total);
+
+/// True for a consumer mailbox provider's domain (gmail.com, azet.sk …),
+/// where sharing the domain says nothing about sharing an owner.
+bool isFreemailDomain(const QString &organizationalDomain);
+/// True when a sender's local part or domain label looks machine-generated
+/// rather than chosen: letters and digits interleaved, a long digit run
+/// behind a letter or two, or a run of consonants no language produces.
+/// \a why receives the part that tripped it.
+bool looksGenerated(const QString &address, QString *why = nullptr);
+/// RFC 2047 encoded-words decoded to text, as the scorer reads Subject and
+/// From. Exposed for the tests.
+QString decodeHeaderWords(const QString &raw);
 
 /// The name heuristic for "is this mailbox a junk folder": the localized names
 /// the major providers use, plus a substring test on the two roots. Shared

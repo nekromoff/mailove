@@ -720,7 +720,8 @@ MailClient::MailClient(QObject *parent)
         // multi-account migration and must not adopt another account's rows.
         m_jobs->startCacheMigrations(m_acct.local ? QString() : accountKey(),
                                      &MailClient::folderNameIsOutgoing,
-                                     &MailClient::rawBodyHash);
+                                     &MailClient::rawBodyHash,
+                                     &MailClient::rawBodyParts);
     });
 
     // The two long background jobs wait for those to finish. Not politeness:
@@ -4042,7 +4043,8 @@ MailClient::spamContextFor(const QString &folder, const QString &fromValue,
                            const QByteArray &head,
                            const QSet<QString> &knownSenders,
                            const QHash<QString, MailStore::DomainHistory> &orgHistory,
-                           const QSet<QString> &knownMsgIds,
+                           const QHash<QString, QStringList> &msgIdSenders,
+                           const QHash<QString, QHash<QString, bool>> &junkDomains,
                            const MailStore::SentTldProfile &tldProfile) const
 {
     SpamHeuristics::Context ctx;
@@ -4055,11 +4057,45 @@ MailClient::spamContextFor(const QString &folder, const QString &fromValue,
     ctx.familiarTlds = tldProfile.familiar;
     ctx.sentTldSample = tldProfile.sample;
     ctx.ownAddresses = ownAddresses();
+    // Who wrote what this message claims to answer. An ancestor from the
+    // user, or from anybody other than this sender, is a Message-ID a stranger
+    // could not have known. An ancestor from this very sender is one they
+    // could not have failed to know — and a thread made of nothing else is a
+    // follow-up to their own unanswered mail, not a conversation.
+    const QString fromOrg = SpamHeuristics::organizationalDomainOf(fromAddr);
+    const bool orgIsOneSender = !fromOrg.isEmpty()
+        && !SpamHeuristics::isFreemailDomain(fromOrg);
+    bool ownMailOnly = false;
     const QSet<QString> refs = referencedMessageIds(head);
     for (const QString &id : refs) {
-        if (knownMsgIds.contains(id)) {
-            ctx.inReplyToKnown = true;
-            break;
+        const auto known = msgIdSenders.constFind(id);
+        if (known == msgIdSenders.constEnd())
+            continue;
+        for (const QString &author : known.value()) {
+            const QString addr = SpamHeuristics::addressOf(author);
+            const bool sameSender = !fromAddr.isEmpty() && !ctx.ownAddresses.contains(addr)
+                && (addr == fromAddr
+                    || (orgIsOneSender
+                        && SpamHeuristics::organizationalDomainOf(addr) == fromOrg));
+            if (sameSender)
+                ownMailOnly = true;
+            else
+                ctx.inReplyToKnown = true;
+        }
+    }
+    ctx.followsOwnMailOnly = ownMailOnly && !ctx.inReplyToKnown;
+
+    // Other addresses at this domain the user has junked. Not this one —
+    // that is junk-sender's question — and not for a freemail domain.
+    if (orgIsOneSender) {
+        const QString self = SpamHeuristics::normalizeAddress(fromAddr);
+        const QHash<QString, bool> junked = junkDomains.value(fromOrg);
+        for (auto it = junked.constBegin(); it != junked.constEnd(); ++it) {
+            if (it.key() == self)
+                continue;
+            ++ctx.junkDomainAddresses;
+            if (it.value())
+                ++ctx.junkDomainVerified;
         }
     }
     return ctx;
@@ -4117,13 +4153,16 @@ void MailClient::scoreHeader(MessageListModel::Header &h, const QString &folder,
                              const QByteArray &head,
                              const QSet<QString> &knownSenders,
                              const QHash<QString, MailStore::DomainHistory> &orgHistory,
-                             const QSet<QString> &knownMsgIds,
+                             const QHash<QString, QStringList> &msgIdSenders,
+                             const QHash<QString, QHash<QString, bool>> &junkDomains,
                              const QSet<QString> &userCleared,
                              const QSet<QString> &notSpamSenders,
+                             const QHash<QString, bool> &junkSenders,
                              const MailStore::SentTldProfile &tldProfile)
 {
     SpamHeuristics::Context ctx = spamContextFor(folder, h.from, head, knownSenders,
-                                                 orgHistory, knownMsgIds, tldProfile);
+                                                 orgHistory, msgIdSenders, junkDomains,
+                                                 tldProfile);
     // Either half is the user's own answer: this message by its Message-ID,
     // or this sender by an earlier rescue. The sender half is what survives
     // the move — confirmJournalOp() destroys the row the Message-ID was
@@ -4141,6 +4180,12 @@ void MailClient::scoreHeader(MessageListModel::Header &h, const QString &folder,
     ctx.arcPassed = SpamHeuristics::authResultsArcPassed(h.authInfo);
     ctx.authSubmitted = SpamHeuristics::authResultsSubmitted(h.authInfo);
     ctx.crypto = h.crypto;
+    if (const auto it = junkSenders.constFind(SpamHeuristics::normalizeAddress(
+            SpamHeuristics::addressOf(h.from)));
+        it != junkSenders.constEnd()) {
+        ctx.junkSender = it.value() ? SpamHeuristics::Context::JunkSenderVerified
+                                    : SpamHeuristics::Context::JunkSenderUnverified;
+    }
     const SpamHeuristics::Score s = SpamHeuristics::score({head, {}, {}}, ctx);
     h.spamScore = s.total;
     // Recorded as the user's answer rather than as a header-stage guess that
@@ -4188,7 +4233,9 @@ void MailClient::rescoreWithBody(const QString &folder, qint64 uid, KMime::Messa
         spamContextFor(folder, fromValue, m.head, m_store.knownCorrespondents({fromAddr}),
                        m_store.senderDomainHistory(org.isEmpty() ? QSet<QString>()
                                                                  : QSet<QString>{org}),
-                       m_store.knownMessageIds(referencedMessageIds(m.head)),
+                       m_store.messageIdSenders(referencedMessageIds(m.head)),
+                       m_store.junkSendersByDomain(org.isEmpty() ? QSet<QString>()
+                                                                 : QSet<QString>{org}),
                        m_store.sentTldProfile());
     // The authentication verdict is the one thing the body cannot improve on,
     // and re-deriving it here would need the trusted-domain list all over
@@ -4208,9 +4255,14 @@ void MailClient::rescoreWithBody(const QString &folder, qint64 uid, KMime::Messa
     // away, arriving again. Never asked for mail already sitting in junk —
     // the junk-folder rule owns that fact, and a junked message would match
     // its own fingerprint.
-    if (!isJunkFolderKey(folder))
+    if (!isJunkFolderKey(folder)) {
         ctx.junkContentMatch =
             m_store.junkContentHashKnown(SpamHeuristics::contentHash(m.text));
+        // And sentence by sentence, for the same template under other words.
+        const QStringList parts = SpamHeuristics::contentParts(m.text);
+        ctx.junkPartsTotal = int(parts.size());
+        ctx.junkPartsMatched = m_store.junkContentPartsKnown(parts);
+    }
 
     // A copy of a message the user rescued elsewhere — the same test the header
     // pass makes, repeated because a body scored from the prefetch may be the
@@ -4221,6 +4273,13 @@ void MailClient::rescoreWithBody(const QString &folder, qint64 uid, KMime::Messa
     }
     if (!fromAddr.isEmpty() && !m_store.notSpamSenders({fromAddr}).isEmpty())
         ctx.userNotSpam = true;
+    if (!fromAddr.isEmpty()) {
+        const auto junk = m_store.junkSenders({fromAddr});
+        if (!junk.isEmpty())
+            ctx.junkSender = junk.constBegin().value()
+                ? SpamHeuristics::Context::JunkSenderVerified
+                : SpamHeuristics::Context::JunkSenderUnverified;
+    }
 
     const SpamHeuristics::Score s = SpamHeuristics::score(m, ctx);
     logSpamVerdict("body", folder, uid, fromAddr, s);
@@ -4409,15 +4468,17 @@ void MailClient::appendScoredHeaders(QList<MessageListModel::Header> &out,
     // and the ancestor lookup are batched for exactly the same reason.
     const QSet<QString> known = m_store.knownCorrespondents(senders);
     const auto orgHistory = m_store.senderDomainHistory(orgs);
-    const QSet<QString> knownMsgIds = m_store.knownMessageIds(references);
+    const auto msgIdSenders = m_store.messageIdSenders(references);
+    const auto junkDomains = m_store.junkSendersByDomain(orgs);
     // Which of these the user has already rescued. Same batching, same reason:
     // a folder being listed for the first time delivers thousands of headers.
     const QSet<QString> userCleared = m_store.userClearedMessageIds(msgids);
     const QSet<QString> notSpam = m_store.notSpamSenders(senders);
+    const QHash<QString, bool> junkSenders = m_store.junkSenders(senders);
     const auto tldProfile = m_store.sentTldProfile();
     for (qsizetype i = 0; i < batch.size(); ++i) {
-        scoreHeader(batch[i], folder, heads.at(i), known, orgHistory, knownMsgIds,
-                    userCleared, notSpam, tldProfile);
+        scoreHeader(batch[i], folder, heads.at(i), known, orgHistory, msgIdSenders,
+                    junkDomains, userCleared, notSpam, junkSenders, tldProfile);
     }
     out += batch;
 }
@@ -5445,6 +5506,7 @@ void MailClient::markAsNotSpam(const QVariantList &rows)
             // And on the list that an authentication failure cannot revoke.
             // Being a known correspondent is evidence; this is the answer.
             m_store.setNotSpamSender(sender, true);
+            m_store.setJunkSender(sender, false);
             // Reaching the mail of theirs that is already marked, here and in
             // every other folder — see clearSpamVerdictsFrom().
             m_store.clearSpamVerdictsFrom(sender);
@@ -5455,7 +5517,7 @@ void MailClient::markAsNotSpam(const QVariantList &rows)
                                MessageListModel::SpamUserCleared, QString());
         // "Not spam" also unlearns the fingerprint, exactly as a rescue from
         // the junk folder does — the two are the same statement.
-        m_store.removeJunkContentHash(cachedBodyHash(uid));
+        learnJunkContent(uid, false);
         ++cleared;
     }
     if (cleared > 0)
@@ -5481,6 +5543,68 @@ QString MailClient::cachedBodyHash(qint64 uid)
     return rawBodyHash(m_store.cachedBody(m_selectedFolder, uid));
 }
 
+QStringList MailClient::rawBodyParts(const QByteArray &raw)
+{
+    if (raw.isEmpty())
+        return {};
+    KMime::Message msg;
+    msg.setContent(KMime::CRLFtoLF(raw));
+    msg.parse();
+    MimeUtils::repairTransferEncodings(&msg);
+    QString text;
+    QString html;
+    MimeUtils::collectBodies(&msg, &text, &html);
+    return SpamHeuristics::contentParts(text);
+}
+
+void MailClient::learnJunkContent(qint64 uid, bool junk)
+{
+    if (uid <= 0)
+        return;
+    // One read of the cached body for both fingerprints: the whole text, and
+    // the same text sentence by sentence.
+    const QByteArray raw = m_store.cachedBody(m_selectedFolder, uid);
+    if (raw.isEmpty())
+        return; // junked unread, nothing cached: teaches nothing
+    if (junk) {
+        m_store.addJunkContentHash(rawBodyHash(raw));
+        m_store.addJunkContentParts(rawBodyParts(raw));
+    } else {
+        m_store.removeJunkContentHash(rawBodyHash(raw));
+        m_store.removeJunkContentParts(rawBodyParts(raw));
+    }
+}
+
+void MailClient::learnJunkSenders(const QVariantList &rows)
+{
+    const QStringList own = ownAddresses();
+    for (const QVariant &v : rows) {
+        const int row = v.toInt();
+        const QString sender = SpamHeuristics::addressOf(m_messageModel.fromAt(row));
+        if (sender.isEmpty())
+            continue;
+        // Withdraws any standing "not spam" for the sender first. The two
+        // gestures are the same statement in opposite directions, and an
+        // override that could only ever be granted would turn one rescue into
+        // a permanent blind spot — the user has to be able to change their
+        // mind. (It would also shadow the junk-sender entry below, since
+        // user-not-spam outranks every rule.)
+        m_store.setNotSpamSender(sender, false);
+        // Never the user's own address: the self-spoofing extortion mail is
+        // the commonest thing junked from it, and listing it would junk the
+        // user's own notes and CCs. The own-address rules handle forgeries.
+        if (own.contains(sender))
+            continue;
+        // Faked or real: only a DMARC (or compauth) pass speaks for the From
+        // domain itself. Without one the junked message may have been a
+        // forgery, and the rule will spare the owner's verified mail.
+        const QString authInfo = m_messageModel.authInfoAt(row);
+        const bool verified = SpamHeuristics::authResultsFromVerified(authInfo)
+            && !SpamHeuristics::authResultsFailed(authInfo);
+        m_store.setJunkSender(sender, true, verified);
+    }
+}
+
 void MailClient::markAsJunk(const QVariantList &rows)
 {
     const QString junk = junkFolderName();
@@ -5490,15 +5614,7 @@ void MailClient::markAsJunk(const QVariantList &rows)
     }
     if (m_selectedFolder == junk)
         return;
-    // Withdraws any standing "not spam" for these senders first. The two
-    // gestures are the same statement in opposite directions, and an override
-    // that could only ever be granted would turn one rescue into a permanent
-    // blind spot — the user has to be able to change their mind.
-    for (const QVariant &v : rows) {
-        const QString sender = SpamHeuristics::addressOf(m_messageModel.fromAt(v.toInt()));
-        if (!sender.isEmpty())
-            m_store.setNotSpamSender(sender, false);
-    }
+    learnJunkSenders(rows);
     // The other thing the gesture teaches, besides the sender: the content.
     // The same text arriving again under a fresh envelope is what the
     // junk-content-match rule scores, and this is where its corpus grows. From
@@ -5506,8 +5622,7 @@ void MailClient::markAsJunk(const QVariantList &rows)
     // nothing.
     for (const QVariant &v : rows) {
         const qint64 uid = m_messageModel.uidAt(v.toInt());
-        if (uid > 0)
-            m_store.addJunkContentHash(cachedBodyHash(uid));
+        learnJunkContent(uid, true);
     }
     // The local verdict is not journalled: it is mailove's own opinion about
     // the message, has never been sent anywhere, and already worked offline.
@@ -5700,14 +5815,13 @@ void MailClient::moveMessagesTo(const QVariantList &rows, const QString &targetF
         && !isJunkFolderKey(targetFolder)
         && targetFolder != trashFolderName();
     // The drag into the junk folder is the same statement markAsJunk() makes
-    // with a button, and it teaches the junk-content corpus the same way.
-    // Only the content half — the sender-allowlist withdrawal stays that
-    // path's own, as it always has been.
+    // with a button, and it teaches the same two things: the sender and the
+    // content.
     if (isJunkFolderKey(targetFolder) && !isJunkFolderKey(m_selectedFolder)) {
+        learnJunkSenders(rows);
         for (const QVariant &v : rows) {
             const qint64 uid = m_messageModel.uidAt(v.toInt());
-            if (uid > 0)
-                m_store.addJunkContentHash(cachedBodyHash(uid));
+            learnJunkContent(uid, true);
         }
     }
     QStringList rescuedSenders;
@@ -5729,6 +5843,7 @@ void MailClient::moveMessagesTo(const QVariantList &rows, const QString &targetF
     for (const QString &sender : std::as_const(rescuedSenders)) {
         m_store.addRecipient(sender);
         m_store.setNotSpamSender(sender, true);
+        m_store.setJunkSender(sender, false);
         // Their mail elsewhere, which is where the user will look next: the
         // copy being rescued is about to leave this folder, and the inbox it
         // lands in may already hold others of theirs wearing the mark.
@@ -5755,7 +5870,7 @@ void MailClient::moveMessagesTo(const QVariantList &rows, const QString &targetF
             // And unlearned by content, or the identical copy arriving
             // tomorrow is marked all over again by the very fingerprint this
             // message taught on its way in.
-            m_store.removeJunkContentHash(cachedBodyHash(uid));
+            learnJunkContent(uid, false);
         }
     }
 
@@ -9070,7 +9185,7 @@ void MailClient::confirmJournalOp(const MailStore::JournalOp &op)
             // outcome rather than a guess, and it is visible: the ops are
             // retired into the failed list with a reason, not dropped.
             const QList<MailStore::JournalOp> unnameable = m_store.rewriteJournalIds(
-                accountKey(), op.id, op.folder, op.target, {});
+                accountKey(), op.id, op.folder, op.target, op.remoteIds, {});
             for (const MailStore::JournalOp &lost : unnameable) {
                 retireJournalOp(lost,
                                 tr("the message was moved before this could be applied"));
@@ -9520,6 +9635,11 @@ void MailClient::applyReadMark(int row)
     // journalled op is replayed after connect, holds the folder's sync off
     // until it lands, and is what storeHeaders() defers to meanwhile.
     markMessagesSeen({row}, true);
+}
+
+qint64 MailClient::readingUid() const
+{
+    return m_reading ? m_reading->m_uid : -1;
 }
 
 void MailClient::fetchMessage(int row)

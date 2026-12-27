@@ -160,7 +160,8 @@ public:
 
     void startCacheMigrations(const QString &account,
                               std::function<bool(const QString &)> isOutgoing,
-                              std::function<QString(const QByteArray &)> bodyHash = {});
+                              std::function<QString(const QByteArray &)> bodyHash = {},
+                              std::function<QStringList(const QByteArray &)> bodyParts = {});
 
     /// Announces a migration's progress from a worker thread. Public so that a
     /// future migration living elsewhere can drive the same modal; always call

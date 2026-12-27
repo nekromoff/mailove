@@ -526,6 +526,21 @@ int main(int argc, char **argv)
         check(store.notSpamSenders({rescuedFrom}).isEmpty(),
               QStringLiteral("marking one as junk takes the sender back off the list"));
 
+        // The junk-sender list, the mirror of it: verified is sticky upward,
+        // and a rescue removes the entry.
+        const QString spammer = QStringLiteral("deals@spam.test");
+        store.setJunkSender(spammer, true, false);
+        check(store.junkSenders({QStringLiteral("Deals+x@SPAM.test")}).value(spammer, true)
+                  == false,
+              QStringLiteral("a junked sender is listed unverified, matched case/+tag folded"));
+        store.setJunkSender(spammer, true, true);
+        store.setJunkSender(spammer, true, false);
+        check(store.junkSenders({spammer}).value(spammer, false),
+              QStringLiteral("once verified, a later unverified junking does not downgrade it"));
+        store.setJunkSender(spammer, false);
+        check(store.junkSenders({spammer}).isEmpty(),
+              QStringLiteral("a rescue takes the sender off the junk list"));
+
         // The content half of the same gesture. A campaign rotates addresses
         // faster than any sender list moves, but the text it is selling
         // travels unchanged — so junking a message remembers its fingerprint,
@@ -553,6 +568,36 @@ int main(int argc, char **argv)
         store.addJunkContentHash(QString());
         check(!store.junkContentHashKnown(QString()),
               QStringLiteral("an empty fingerprint is neither stored nor matched"));
+
+        // The sentence-level corpus behind junk-content-similar.
+        const QStringList parts{QStringLiteral("aaaa000000000001"),
+                                QStringLiteral("aaaa000000000002"),
+                                QStringLiteral("aaaa000000000003")};
+        check(store.junkContentPartsKnown(parts) == 0,
+              QStringLiteral("no sentence is known before anything is junked"));
+        store.addJunkContentParts(parts);
+        store.addJunkContentParts(parts.mid(0, 1)); // junked again: still one row
+        check(store.junkContentPartsKnown(parts + QStringList{QStringLiteral("bbbb")}) == 3,
+              QStringLiteral("junked sentences are counted, unknown ones are not"));
+        store.removeJunkContentParts(parts.mid(0, 2));
+        check(store.junkContentPartsKnown(parts) == 1,
+              QStringLiteral("a rescue takes its sentences back out"));
+
+        // junk-sender-domain: the junk list grouped by organization.
+        store.setJunkSender(QStringLiteral("evelyn@outreach.test"), true, true);
+        store.setJunkSender(QStringLiteral("leona@mail.outreach.test"), true, false);
+        store.setJunkSender(QStringLiteral("other@elsewhere.test"), true, true);
+        const auto byDomain = store.junkSendersByDomain({QStringLiteral("outreach.test")});
+        check(byDomain.size() == 1 && byDomain.value(QStringLiteral("outreach.test")).size() == 2,
+              QStringLiteral("junked addresses group under their organizational domain"));
+        check(byDomain.value(QStringLiteral("outreach.test"))
+                      .value(QStringLiteral("evelyn@outreach.test"))
+                  && !byDomain.value(QStringLiteral("outreach.test"))
+                          .value(QStringLiteral("leona@mail.outreach.test")),
+              QStringLiteral("...each keeping its own verified flag"));
+        store.setJunkSender(QStringLiteral("evelyn@outreach.test"), false);
+        store.setJunkSender(QStringLiteral("leona@mail.outreach.test"), false);
+        store.setJunkSender(QStringLiteral("other@elsewhere.test"), false);
     }
 
     // An account the predicate calls local: its junk folder must stay unmarked.

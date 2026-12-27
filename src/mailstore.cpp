@@ -281,6 +281,21 @@ bool MailStore::open()
     // already sat in junk folders, forgotten again when a message is rescued.
     q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS junk_content_hashes ("
                           " hash TEXT PRIMARY KEY, added INTEGER NOT NULL DEFAULT 0)"));
+    // The same corpus cut finer: one row per sentence fingerprint
+    // (SpamHeuristics::contentParts()), for the near-duplicate rule. A
+    // sentence is either in the user's junk or it is not — no counts, so a
+    // rescue removes its sentences outright rather than "one vote" of them.
+    q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS junk_content_parts ("
+                          " hash TEXT PRIMARY KEY, added INTEGER NOT NULL DEFAULT 0)"));
+
+    // Senders the user has moved to spam — the junk-sender rule. The mirror
+    // of not_spam_senders, keyed the same way (normalized, not per account).
+    // `verified` records whether the junked message's From was DMARC-verified:
+    // 1 means the address itself sent spam, 0 means it may have been forged,
+    // and the rule then spares mail that does verify as the real owner's.
+    q.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS junk_senders ("
+                          " addr_norm TEXT PRIMARY KEY, verified INTEGER NOT NULL DEFAULT 0,"
+                          " added INTEGER NOT NULL DEFAULT 0)"));
 
     // Emoji reactions (RFC 9078, and Gmail's JSON part): who answered which
     // message with what. Keyed by the Message-ID reacted *to*, because the
@@ -646,13 +661,21 @@ QList<MailStore::Migration> MailStore::pendingMigrations(const QString &account)
         out.append({QStringLiteral("junk_hash1"),
                     tr("Learning the mail already in your spam folders")});
     }
+    // The same walk again for the sentence fingerprints, on a cache that was
+    // seeded before they existed. Its own flag, so a cache that has done
+    // junk_hash1 still gets this one.
+    if (!migrationDone(m_db, QStringLiteral("junk_parts1"))) {
+        out.append({QStringLiteral("junk_parts1"),
+                    tr("Learning the wording of the mail in your spam folders")});
+    }
     return out;
 }
 
 void MailStore::runMigration(QSqlDatabase &db, const Migration &step, const QString &account,
                              const std::function<void(int)> &progress,
                              const std::function<bool()> &cancelled,
-                             const std::function<QString(const QByteArray &)> &bodyHash)
+                             const std::function<QString(const QByteArray &)> &bodyHash,
+                             const std::function<QStringList(const QByteArray &)> &bodyParts)
 {
     // Every step below works in chunks against a total counted up front, even
     // where one statement would have done the job. Two reasons, and the modal
@@ -1117,7 +1140,11 @@ void MailStore::runMigration(QSqlDatabase &db, const Migration &step, const QStr
         return;
     }
 
-    if (step.flag == QLatin1String("junk_hash1")) {
+    if (step.flag == QLatin1String("junk_hash1") || step.flag == QLatin1String("junk_parts1")) {
+        // junk_parts1 is the same walk for the sentence fingerprints of the
+        // near-duplicate rule (SpamHeuristics::contentParts()): same folders,
+        // same cursor, a different table and several rows per body.
+        const bool parts = step.flag == QLatin1String("junk_parts1");
         // One-time seed for the junk-content-match rule: every body already
         // sitting in a junk-named folder gets its plain text fingerprinted
         // into junk_content_hashes, so the rule knows the spam the user filed
@@ -1126,7 +1153,7 @@ void MailStore::runMigration(QSqlDatabase &db, const Migration &step, const QStr
         // account's folders, not just the open one's. Like attach_backfill
         // this reads blobs by cursor; unlike it, each blob is fully parsed,
         // which is what \a bodyHash is for.
-        if (!bodyHash) {
+        if (parts ? !bodyParts : !bodyHash) {
             // No parser, no backfill — leave the flag unset so a launch that
             // has one (any real client) picks it up, rather than latching the
             // step done with nothing learned.
@@ -1172,18 +1199,23 @@ void MailStore::runMigration(QSqlDatabase &db, const Migration &step, const QStr
                 while (bodies.next()) {
                     ++seen;
                     cursor = bodies.value(0).toLongLong();
-                    const QString h = bodyHash(bodies.value(1).toByteArray());
-                    if (!h.isEmpty())
+                    const QByteArray raw = bodies.value(1).toByteArray();
+                    if (parts) {
+                        hashes += bodyParts(raw);
+                    } else if (const QString h = bodyHash(raw); !h.isEmpty()) {
                         hashes.append(h);
+                    }
                 }
                 if (seen == 0)
                     return 0;
                 if (!hashes.isEmpty()) {
                     db.transaction();
                     QSqlQuery ins(db);
-                    ins.prepare(QStringLiteral(
-                        "INSERT OR IGNORE INTO junk_content_hashes (hash, added)"
-                        " VALUES (?, ?)"));
+                    ins.prepare(parts
+                        ? QStringLiteral("INSERT OR IGNORE INTO junk_content_parts"
+                                         " (hash, added) VALUES (?, ?)")
+                        : QStringLiteral("INSERT OR IGNORE INTO junk_content_hashes"
+                                         " (hash, added) VALUES (?, ?)"));
                     const qint64 now = QDateTime::currentSecsSinceEpoch();
                     for (const QString &h : std::as_const(hashes)) {
                         ins.addBindValue(h);
@@ -3836,6 +3868,62 @@ void MailStore::setNotSpamSender(const QString &address, bool notSpam)
     q.exec();
 }
 
+void MailStore::setJunkSender(const QString &address, bool junk, bool verified)
+{
+    if (!m_db.isOpen())
+        return;
+    const QString norm = SpamHeuristics::normalizeAddress(address);
+    if (norm.isEmpty() || !norm.contains(QLatin1Char('@')))
+        return;
+    QSqlQuery q(m_db);
+    if (junk) {
+        // Once verified, always verified: a later junking of a forged copy
+        // must not downgrade what a genuine one already proved.
+        q.prepare(QStringLiteral("INSERT INTO junk_senders (addr_norm, verified, added)"
+                                 " VALUES (?, ?, ?) ON CONFLICT(addr_norm) DO UPDATE SET"
+                                 " verified = max(verified, excluded.verified),"
+                                 " added = excluded.added"));
+        q.addBindValue(norm);
+        q.addBindValue(verified ? 1 : 0);
+        q.addBindValue(QDateTime::currentSecsSinceEpoch());
+    } else {
+        q.prepare(QStringLiteral("DELETE FROM junk_senders WHERE addr_norm = ?"));
+        q.addBindValue(norm);
+    }
+    q.exec();
+}
+
+QHash<QString, bool> MailStore::junkSenders(const QSet<QString> &addresses)
+{
+    QHash<QString, bool> out;
+    if (!m_db.isOpen() || addresses.isEmpty())
+        return out;
+    QStringList needles;
+    needles.reserve(addresses.size());
+    for (const QString &a : addresses) {
+        const QString n = SpamHeuristics::normalizeAddress(a);
+        if (!n.isEmpty() && n.contains(QLatin1Char('@')))
+            needles.append(n);
+    }
+    // Chunked like knownCorrespondents(): asked once per FETCH batch.
+    constexpr int chunk = 500;
+    for (qsizetype start = 0; start < needles.size(); start += chunk) {
+        const QStringList slice = needles.mid(start, chunk);
+        const QString placeholders =
+            QStringList(slice.size(), QStringLiteral("?")).join(QLatin1Char(','));
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("SELECT addr_norm, verified FROM junk_senders"
+                                 " WHERE addr_norm IN (%1)").arg(placeholders));
+        for (const QString &n : slice)
+            q.addBindValue(n);
+        if (!q.exec())
+            continue;
+        while (q.next())
+            out.insert(q.value(0).toString(), q.value(1).toInt() != 0);
+    }
+    return out;
+}
+
 void MailStore::addJunkContentHash(const QString &hash)
 {
     if (!m_db.isOpen() || hash.isEmpty())
@@ -3866,6 +3954,108 @@ bool MailStore::junkContentHashKnown(const QString &hash)
     q.prepare(QStringLiteral("SELECT 1 FROM junk_content_hashes WHERE hash = ? LIMIT 1"));
     q.addBindValue(hash);
     return q.exec() && q.next();
+}
+
+void MailStore::addJunkContentParts(const QStringList &hashes)
+{
+    if (!m_db.isOpen() || hashes.isEmpty())
+        return;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    m_db.transaction();
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("INSERT OR IGNORE INTO junk_content_parts (hash, added)"
+                             " VALUES (?, ?)"));
+    for (const QString &h : hashes) {
+        q.addBindValue(h);
+        q.addBindValue(now);
+        q.exec();
+    }
+    m_db.commit();
+}
+
+void MailStore::removeJunkContentParts(const QStringList &hashes)
+{
+    if (!m_db.isOpen() || hashes.isEmpty())
+        return;
+    m_db.transaction();
+    QSqlQuery q(m_db);
+    q.prepare(QStringLiteral("DELETE FROM junk_content_parts WHERE hash = ?"));
+    for (const QString &h : hashes) {
+        q.addBindValue(h);
+        q.exec();
+    }
+    m_db.commit();
+}
+
+int MailStore::junkContentPartsKnown(const QStringList &hashes)
+{
+    if (!m_db.isOpen() || hashes.isEmpty())
+        return 0;
+    int known = 0;
+    constexpr int chunk = 500;
+    for (qsizetype start = 0; start < hashes.size(); start += chunk) {
+        const QStringList slice = hashes.mid(start, chunk);
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("SELECT COUNT(*) FROM junk_content_parts WHERE hash IN (%1)")
+                      .arg(QStringList(slice.size(), QStringLiteral("?"))
+                               .join(QLatin1Char(','))));
+        for (const QString &h : slice)
+            q.addBindValue(h);
+        if (q.exec() && q.next())
+            known += q.value(0).toInt();
+    }
+    return known;
+}
+
+QHash<QString, QHash<QString, bool>> MailStore::junkSendersByDomain(const QSet<QString> &orgs)
+{
+    QHash<QString, QHash<QString, bool>> out;
+    if (!m_db.isOpen() || orgs.isEmpty())
+        return out;
+    // The whole list, grouped here rather than in SQL: what makes two
+    // addresses one organization is the Public Suffix List, which SQLite does
+    // not have, and the list is as long as the number of senders one person
+    // has junked by hand.
+    QSqlQuery q(m_db);
+    if (!q.exec(QStringLiteral("SELECT addr_norm, verified FROM junk_senders")))
+        return out;
+    while (q.next()) {
+        const QString addr = q.value(0).toString();
+        const QString org = SpamHeuristics::organizationalDomainOf(addr);
+        if (orgs.contains(org))
+            out[org].insert(addr, q.value(1).toInt() != 0);
+    }
+    return out;
+}
+
+QHash<QString, QStringList> MailStore::messageIdSenders(const QSet<QString> &msgids)
+{
+    QHash<QString, QStringList> out;
+    if (!m_db.isOpen() || msgids.isEmpty())
+        return out;
+    QStringList needles;
+    needles.reserve(msgids.size());
+    for (const QString &raw : msgids) {
+        const QString id = bareMessageId(raw);
+        if (!id.isEmpty())
+            needles.append(id);
+    }
+    constexpr int chunk = 500;
+    for (qsizetype start = 0; start < needles.size(); start += chunk) {
+        const QStringList slice = needles.mid(start, chunk);
+        QSqlQuery q(m_db);
+        q.prepare(QStringLiteral("SELECT DISTINCT msgid, sender FROM messages"
+                                 " WHERE msgid IN (%1)")
+                      .arg(QStringList(slice.size(), QStringLiteral("?"))
+                               .join(QLatin1Char(','))));
+        for (const QString &n : slice)
+            q.addBindValue(n);
+        if (!q.exec())
+            continue;
+        while (q.next())
+            out[q.value(0).toString()].append(q.value(1).toString());
+    }
+    return out;
 }
 
 int MailStore::clearSpamVerdictsFrom(const QString &address)
@@ -4613,11 +4803,13 @@ void MailStore::rewriteJournalFolder(const QString &account, qint64 afterId,
 
 QList<MailStore::JournalOp> MailStore::rewriteJournalIds(const QString &account, qint64 afterId,
                                                          const QString &from, const QString &to,
+                                                         const QStringList &movedIds,
                                                          const QHash<QString, MovedMessage> &moved)
 {
     QList<JournalOp> unnameable;
     if (!m_db.isOpen())
         return unnameable;
+    const QSet<QString> relocated(movedIds.cbegin(), movedIds.cend());
     // Read, rewrite in C++, write back. The alternative is a per-id string
     // substitution in SQL over a \x1f-joined list, which cannot tell "12" from
     // "123" without re-implementing the split — and the queue is a handful of
@@ -4628,6 +4820,16 @@ QList<MailStore::JournalOp> MailStore::rewriteJournalIds(const QString &account,
     for (const JournalOp &op : later) {
         if (op.remoteIds.isEmpty())
             continue; // a folder op: rewriteJournalFolder()'s business, not this
+        // Only ops about the messages that moved. This test was missing, and
+        // with no rename table to consult every later op in the folder fell
+        // into "cannot be named": confirming one delete retired the deletes
+        // and read marks queued behind it for *other* messages. Their rollback
+        // put the deleted mail back, marked the read mail unread and reloaded
+        // the list under the cursor — which is how the highlighted row and the
+        // reading pane came to name two different messages.
+        if (std::none_of(op.remoteIds.cbegin(), op.remoteIds.cend(),
+                         [&relocated](const QString &id) { return relocated.contains(id); }))
+            continue;
         QStringList rewritten;
         QStringList rewrittenUids;
         bool lost = false;

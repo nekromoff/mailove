@@ -748,6 +748,22 @@ bool relayedMail(const QList<Field> &fields, const QString &displayName)
     return viaRe.match(displayName).hasMatch();
 }
 
+/// Mail a program sent on its own account and says so: Auto-Submitted (RFC
+/// 3834) anything but "no", or the older Precedence: bulk/list/junk. Such
+/// mail threads its own messages by design — every ticket update references
+/// the ticket's first mail — which is not a person nudging a stranger.
+bool automatedMail(const QList<Field> &fields)
+{
+    const QString autoSubmitted =
+        firstValue(fields, QLatin1String("auto-submitted")).trimmed().toLower();
+    if (!autoSubmitted.isEmpty() && !autoSubmitted.startsWith(QLatin1String("no")))
+        return true;
+    const QString precedence =
+        firstValue(fields, QLatin1String("precedence")).trimmed().toLower();
+    return precedence == QLatin1String("bulk") || precedence == QLatin1String("list")
+        || precedence == QLatin1String("junk");
+}
+
 /// Characters that occupy no space and so can hide inside a word: zero-width
 /// space/non-joiner/joiner, soft hyphen, word joiner, byte-order mark. Used to
 /// break up a brand name so that neither a human nor a substring match sees it
@@ -788,7 +804,7 @@ QString encodedWordCharset(const QString &value)
 /// refusing to decode it is a way of not noticing it. Anything that fails to
 /// decode is left as it was, which can only cost a rule that would have fired.
 ///
-/// Charsets: UTF-8, ASCII and windows-1251 are decoded properly; everything
+/// Charsets: UTF-8, ASCII, windows-1251 and koi8-r/u are decoded properly; everything
 /// else falls back to Latin-1, because Qt 6 ships no legacy codecs. That is
 /// mojibake for a genuine gb2312 subject, but the safe kind: high bytes stay
 /// non-ASCII (which is what charset-mismatch needs to know) and the mojibake
@@ -799,8 +815,50 @@ QString encodedWordCharset(const QString &value)
 /// the wrong kind of mojibake for it: Cyrillic letters come out as accented
 /// Latin, and the cyrillic-script rule — which exists for the Russian bulk
 /// mail that windows-1251 is the signature charset of — reads its own target
-/// as ordinary European text. koi8-r would deserve the same but its letter
-/// order is a permutation that needs a table; windows-1251 is a linear range.
+/// as ordinary European text. koi8-r and koi8-u get the same treatment through
+/// fromKoi8() below; their letter order is a permutation, so it takes a table
+/// where windows-1251 is a linear range.
+QString fromKoi8(const QByteArray &bytes)
+{
+    // 0xC0-0xDF, the lowercase run, in KOI8 order ("юабцдефгхийклмнопярстужвьызшэщчъ"
+    // — the Latin transliteration order, which is the whole idea of the
+    // charset). 0xE0-0xFF is the same run in capitals, and every one of these
+    // letters has its capital exactly 0x20 below it in Unicode.
+    static constexpr char16_t lower[32] = {
+        0x044E, 0x0430, 0x0431, 0x0446, 0x0434, 0x0435, 0x0444, 0x0433,
+        0x0445, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E,
+        0x043F, 0x044F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0436, 0x0432,
+        0x044C, 0x044B, 0x0437, 0x0448, 0x044D, 0x0449, 0x0447, 0x044A};
+    QString out;
+    out.reserve(bytes.size());
+    for (const char raw : bytes) {
+        const uchar b = uchar(raw);
+        if (b >= 0xE0) {
+            out += QChar(char16_t(lower[b - 0xE0] - 0x20));
+        } else if (b >= 0xC0) {
+            out += QChar(lower[b - 0xC0]);
+        } else {
+            // The letters outside the run. Ё/ё are KOI8-R; the rest are the
+            // Ukrainian letters KOI8-U puts where KOI8-R has box drawing,
+            // which no subject line contains — so one table serves both.
+            switch (b) {
+            case 0xA3: out += QChar(0x0451); break; // ё
+            case 0xB3: out += QChar(0x0401); break; // Ё
+            case 0xA4: out += QChar(0x0454); break; // є
+            case 0xB4: out += QChar(0x0404); break; // Є
+            case 0xA6: out += QChar(0x0456); break; // і
+            case 0xB6: out += QChar(0x0406); break; // І
+            case 0xA7: out += QChar(0x0457); break; // ї
+            case 0xB7: out += QChar(0x0407); break; // Ї
+            case 0xAD: out += QChar(0x0491); break; // ґ
+            case 0xBD: out += QChar(0x0490); break; // Ґ
+            default: out += QLatin1Char(raw); break;
+            }
+        }
+    }
+    return out;
+}
+
 QString fromWindows1251(const QByteArray &bytes)
 {
     QString out;
@@ -883,6 +941,8 @@ QString decodeEncodedWords(const QString &raw)
             out += QString::fromUtf8(bytes);
         else if (charset == QLatin1String("windows-1251") || charset == QLatin1String("cp1251"))
             out += fromWindows1251(bytes);
+        else if (charset == QLatin1String("koi8-r") || charset == QLatin1String("koi8-u"))
+            out += fromKoi8(bytes);
         else
             out += QString::fromLatin1(bytes); // see the charset note above
         last = m.capturedEnd();
@@ -1226,6 +1286,16 @@ bool authResultsSubmitted(const QString &value)
     return authResultVerdicts(value).contains(QLatin1String("auth=pass"));
 }
 
+bool authResultsFromVerified(const QString &value)
+{
+    const QStringList verdicts = authResultVerdicts(value);
+    for (const QString &method : {QStringLiteral("dmarc"), QStringLiteral("compauth")}) {
+        if (authMethodTrusted(method) && verdicts.contains(method + QLatin1String("=pass")))
+            return true;
+    }
+    return false;
+}
+
 QString addressOf(const QString &headerValue)
 {
     QString name;
@@ -1376,6 +1446,32 @@ Score score(const Message &msg, const Context &ctx)
     }
 
     // ------------------------------------------------------------------
+    // The user's own junk folder, by sender: an address they have moved to
+    // spam before. Decided here, ahead of Rule 0, because it is the user's
+    // answer about this person and Rule 0 is only the filter's inference
+    // from having once written to them — the same reason user-not-spam
+    // outranks everything in the other direction.
+    //
+    // Faked and real are told apart by what vouched for the From domain:
+    // dmarc=pass (or compauth=pass) is the only verdict that speaks for the
+    // address itself rather than for a server the sender chose.
+    //  - The junked message was verified: that address really sent spam, so
+    //    everything from it is junk.
+    //  - It was not: it may have been somebody else wearing the address, so
+    //    the verdict holds only against mail that is not verified either. The
+    //    real owner, whose mail passes DMARC, is untouched — and a forger
+    //    cannot produce that pass.
+    // Never for the user's own addresses (a forged self-spoof junked once
+    // must not junk the user) and never inside a junk folder, where the
+    // junk-folder rule already owns the fact.
+    // ------------------------------------------------------------------
+    const bool fromVerifiedNow = authResultsFromVerified(ctx.authInfo) && !authFailed;
+    const bool junkSenderFires = !ctx.userNotSpam && !ctx.inJunkFolder
+        && !fromAddr.isEmpty() && !ctx.ownAddresses.contains(fromAddr)
+        && (ctx.junkSender == Context::JunkSenderVerified
+            || (ctx.junkSender == Context::JunkSenderUnverified && !fromVerifiedNow));
+
+    // ------------------------------------------------------------------
     // Rule 0: someone the user has written to is not a spammer — once the
     // message is shown to be from them.
     //
@@ -1394,7 +1490,7 @@ Score score(const Message &msg, const Context &ctx)
     // authVerification switched off — that is the only form Rule 0 takes.
     // ------------------------------------------------------------------
     if (ctx.knownCorrespondent && ctx.authPassed && !authFailed && !ctx.alwaysScore
-        && !ctx.inJunkFolder) {
+        && !ctx.inJunkFolder && !junkSenderFires) {
         out.exempt = true;
         out.verdict = Verdict::Ham;
         out.exemptReason =
@@ -1469,8 +1565,66 @@ Score score(const Message &msg, const Context &ctx)
     // not a campaign.
     // ------------------------------------------------------------------
     if (ctx.junkContentMatch) {
-        hit("junk-content-match", 50,
+        // 60, not the bare threshold: an authentication pass takes 8 back,
+        // and the campaigns this is for authenticate as a matter of course.
+        hit("junk-content-match", 60,
             QStringLiteral("Its text is identical to a message you moved to spam"));
+    } else if (junkPartsSimilar(ctx.junkPartsMatched, ctx.junkPartsTotal)) {
+        // The same campaign with the greeting changed, a sentence swapped or
+        // a different name dropped in — which is all it takes to defeat the
+        // whole-body fingerprint above. Sentence by sentence, most of it is
+        // still text the user has already thrown away.
+        //
+        // Above the threshold by more than auth-pass can take back: a
+        // template sender authenticates as a matter of course, and a rule
+        // that -8 could argue under the line would catch nothing it was
+        // written for. Not weak evidence either — it needs several long
+        // sentences, most of the message, all found in the user's own junk.
+        hit("junk-content-similar", 60,
+            QStringLiteral("%1 of its %2 sentences are word for word from mail you moved "
+                           "to spam")
+                .arg(ctx.junkPartsMatched)
+                .arg(ctx.junkPartsTotal));
+    }
+    // The domain-level form of junk-sender, for the operation that sends
+    // from a new first name every week: several different addresses at one
+    // domain, all junked by hand. Same faked-or-real split as the address
+    // rule — verified junkings condemn the domain outright, unverified ones
+    // only against mail that does not verify either. Never a freemail domain
+    // (that is not one sender), never the user's own domain (forgeries of it
+    // are what gets junked from it), and after Rule 0: a person at that
+    // domain whom the user writes to is still a person.
+    const bool fromOrgIsOwn = std::any_of(
+        ctx.ownAddresses.cbegin(), ctx.ownAddresses.cend(),
+        [&fromOrg](const QString &own) { return organizationalDomainOf(own) == fromOrg; });
+    constexpr int junkDomainMinimum = 2;
+    if (!junkSenderFires && !ctx.userNotSpam && !ctx.inJunkFolder && !fromOrg.isEmpty()
+        && !fromOrgIsOwn && !isFreemail(fromOrg)
+        && (ctx.junkDomainVerified >= junkDomainMinimum
+            || (ctx.junkDomainAddresses >= junkDomainMinimum && !fromVerifiedNow))) {
+        hit("junk-sender-domain", 60,
+            ctx.junkDomainVerified >= junkDomainMinimum
+                ? QStringLiteral("You moved mail from %1 other addresses at %2 to spam, and "
+                                 "they were verified as real senders there")
+                      .arg(ctx.junkDomainVerified)
+                      .arg(fromOrg)
+                : QStringLiteral("You moved mail from %1 other addresses claiming to be at "
+                                 "%2 to spam, and this message is not verified as theirs "
+                                 "either")
+                      .arg(ctx.junkDomainAddresses)
+                      .arg(fromOrg));
+    }
+    if (junkSenderFires) {
+        // Twice the threshold, like the own-address rules: this is the user's
+        // own verdict about the sender, and ordinary ham credit (auth-pass,
+        // known-contact) must not argue it back under the line.
+        hit("junk-sender", 100,
+            ctx.junkSender == Context::JunkSenderVerified
+                ? QStringLiteral("You moved mail from %1 to spam before, and that address "
+                                 "was verified as its real sender").arg(fromAddr)
+                : QStringLiteral("You moved mail claiming to be from %1 to spam before, and "
+                                 "this message is not verified as theirs either")
+                      .arg(fromAddr));
     }
 
     // --- Authentication ------------------------------------------------
@@ -1599,14 +1753,47 @@ Score score(const Message &msg, const Context &ctx)
                 .arg(fromTld, dotted.join(QStringLiteral(", "))));
     }
 
+    // --- A sender nobody chose ------------------------------------------
+    // xtuej2h7@wizcbwvz.com. An address a person or a company picked reads
+    // like something; one minted by a script for a single run does not.
+    // Judged by shape alone — no word list — and only for a stranger writing
+    // directly: a list or a notification service puts a token in its
+    // address for good reasons, and a domain with a history here has earned
+    // not being judged by its spelling. Corroboration, like unfamiliar-tld.
+    if (!ctx.knownCorrespondent && !familiarOrg && !relayed && !fromIsOwn) {
+        QString why;
+        if (looksGenerated(fromAddr, &why)) {
+            hit("gibberish-sender", 15,
+                QStringLiteral("The sender's address looks machine-generated (\"%1\")")
+                    .arg(why));
+        }
+    }
+
     // --- Conversation --------------------------------------------------
     // A reply to something already in the mailbox. Weighted like a strong ham
     // signal because claiming it requires knowing a Message-ID the user
     // received, which a bulk sender cannot: References is the one header a
     // stranger structurally cannot fill in correctly.
+    //
+    // Except with their own. The caller only sets inReplyToKnown for an
+    // ancestor the user or a third party wrote; a thread made of nothing but
+    // this sender's earlier mail arrives as followsOwnMailOnly, and earns no
+    // credit — it used to, which handed the strongest ham signal in this file
+    // to every "just bumping this to the top of your inbox".
     if (ctx.inReplyToKnown) {
         hit("thread-reply", -30,
             QStringLiteral("This is a reply within a conversation already in your mailbox"));
+    } else if (ctx.followsOwnMailOnly && !ctx.knownCorrespondent && !familiarOrg
+               && !relayed && !fromIsOwn && !automatedMail(fields)) {
+        // The other half: a stranger following up on mail the user never
+        // answered. Not for anything that threads itself by design — a
+        // ticket system, a forge's notifications, a list — which is what the
+        // relayed and automated tests are for, nor for a domain with a
+        // history here. Well under the threshold: one unanswered nudge from
+        // a real person is ordinary, and this must not decide it alone.
+        hit("unanswered-follow-up", 20,
+            QStringLiteral("Follows up on the sender's own earlier mail, in a thread you "
+                           "never replied to"));
     }
 
     // --- What our own server's filter concluded -------------------------
@@ -2444,6 +2631,164 @@ QString contentHash(const QString &text)
         return {};
     return QString::fromLatin1(
         QCryptographicHash::hash(norm.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QStringList contentParts(const QString &text)
+{
+    // What varies between two sends of one template, and so must not reach a
+    // fingerprint: the reply chain (a rescued-and-quoted spam must not teach
+    // its own quote), tracked links, addresses, and every number — dates,
+    // prices, "7 days left".
+    static const QRegularExpression urlRe(
+        QStringLiteral("(?:[a-z][a-z0-9+.-]*://|www\\.)\\S+"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression mailRe(QStringLiteral("\\S+@\\S+\\.\\S+"));
+    static const QRegularExpression digitsRe(QStringLiteral("\\d+"));
+    // Paragraphs first: plain text is hard-wrapped, and a longer name in the
+    // greeting moves every line break after it. A sentence is the same
+    // sentence wherever the wrap fell.
+    static const QRegularExpression paragraphRe(QStringLiteral("\\n[ \\t\\r]*\\n"));
+    static const QRegularExpression sentenceRe(QStringLiteral("(?<=[.!?…:;])\\s+"));
+    // Long enough to be somebody's sentence rather than everybody's: "Best
+    // regards", "Let me know what you think" and their kin fall under it.
+    constexpr int minChars = 40;
+    // A cap, so one enormous newsletter cannot fill the table by itself.
+    constexpr int maxParts = 200;
+
+    QString kept;
+    kept.reserve(text.size());
+    const QList<QStringView> lines = QStringView(text).split(QLatin1Char('\n'));
+    for (const QStringView line : lines) {
+        if (line.trimmed().startsWith(QLatin1Char('>')))
+            continue;
+        kept += line;
+        kept += QLatin1Char('\n');
+    }
+    kept.replace(urlRe, QStringLiteral(" "));
+    kept.replace(mailRe, QStringLiteral(" "));
+    kept.replace(digitsRe, QStringLiteral("#"));
+
+    QStringList out;
+    QSet<QString> seen;
+    const QStringList paragraphs = kept.split(paragraphRe, Qt::SkipEmptyParts);
+    for (const QString &paragraph : paragraphs) {
+        const QStringList sentences =
+            paragraph.simplified().toLower().split(sentenceRe, Qt::SkipEmptyParts);
+        for (const QString &sentence : sentences) {
+            if (sentence.size() < minChars)
+                continue;
+            const QString hash = QString::fromLatin1(
+                QCryptographicHash::hash(sentence.toUtf8(), QCryptographicHash::Sha256)
+                    .toHex().left(16));
+            if (seen.contains(hash))
+                continue;
+            seen.insert(hash);
+            out.append(hash);
+            if (out.size() >= maxParts)
+                return out;
+        }
+    }
+    if (out.size() < junkPartsMinimum)
+        return {};
+    return out;
+}
+
+bool junkPartsSimilar(int matched, int total)
+{
+    // Most of the message, and enough of it in absolute terms that a shared
+    // disclaimer or a common footer cannot be "most" of anything: a legal
+    // notice is two or three sentences, and a message that is nothing else
+    // has fewer than junkPartsMinimum to begin with.
+    return total >= junkPartsMinimum && matched >= junkPartsMinimum
+        && matched * 100 >= total * 60;
+}
+
+bool isFreemailDomain(const QString &organizationalDomain)
+{
+    return isFreemail(organizationalDomain);
+}
+
+QString decodeHeaderWords(const QString &raw)
+{
+    return decodeEncodedWords(raw);
+}
+
+bool looksGenerated(const QString &address, QString *why)
+{
+    const qsizetype at = address.lastIndexOf(QLatin1Char('@'));
+    if (at <= 0)
+        return false;
+    const QString local = address.left(at).toLower();
+    const QString org = organizationalDomainOf(address);
+    const QString label = org.section(QLatin1Char('.'), 0, 0).toLower();
+
+    const auto report = [why](const QString &part) {
+        if (why)
+            *why = part;
+        return true;
+    };
+    // y counts as a vowel: it is one in "gypsy", and treating it as a
+    // consonant would accuse half of Poland.
+    const auto isVowel = [](QChar c) {
+        return QStringLiteral("aeiouy").contains(c);
+    };
+    // Six consonants in a row. Five happens ("štvrtok", "angstrom" and every
+    // other Slavic or German cluster once its diacritics are stripped); six
+    // is a keyboard, not a language.
+    const auto consonantRun = [&isVowel](const QString &token) {
+        int run = 0;
+        for (const QChar c : token) {
+            const bool consonant = c >= QLatin1Char('a') && c <= QLatin1Char('z')
+                && !isVowel(c);
+            run = consonant ? run + 1 : 0;
+            if (run >= 6)
+                return true;
+        }
+        return false;
+    };
+
+    // An address that announces it is a machine's has a token after the
+    // announcement for a reason — a per-recipient reply or bounce handle
+    // ("no-reply-sjkrmossia_yn1zdugdw3w@") — and that is bookkeeping, not
+    // disguise. Measured: the one false hit among the senders of a real inbox.
+    static const QRegularExpression roleRe(QStringLiteral(
+        "^(?:no-?reply|do-?not-?reply|reply|bounces?|notifications?|mailer-daemon)\\b"));
+    if (roleRe.match(local).hasMatch())
+        return false;
+
+    static const QRegularExpression separatorRe(QStringLiteral("[._+-]+"));
+    const QStringList tokens = local.split(separatorRe, Qt::SkipEmptyParts);
+    for (const QString &token : tokens) {
+        int letters = 0;
+        int digits = 0;
+        int switches = 0; // letter<->digit boundaries inside the token
+        int previous = 0; // 1 letter, 2 digit
+        for (const QChar c : token) {
+            const int kind = c.isDigit() ? 2 : c.isLetter() ? 1 : 0;
+            if (kind == 1)
+                ++letters;
+            else if (kind == 2)
+                ++digits;
+            if (kind != 0 && previous != 0 && kind != previous)
+                ++switches;
+            if (kind != 0)
+                previous = kind;
+        }
+        // a87xwpvio, xtuej2h7: digits in the middle of the letters. A name
+        // with a year on the end ("jana1987") has one boundary, not two.
+        if (token.size() >= 6 && switches >= 2 && letters >= 2)
+            return report(token);
+        // c806476, q01092583797: a serial number behind a letter or two.
+        if (digits >= 5 && letters >= 1 && letters <= 2)
+            return report(token);
+        if (consonantRun(token))
+            return report(token);
+    }
+    // The domain label is held to the consonant test alone — a company may
+    // well put digits in its name, but it still has to be pronounceable.
+    if (consonantRun(label))
+        return report(label);
+    return false;
 }
 
 bool folderNameLooksJunk(const QString &mailBox)

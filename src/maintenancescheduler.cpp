@@ -749,7 +749,8 @@ int MaintenanceScheduler::runRecipientBackfill(
 
 void MaintenanceScheduler::startCacheMigrations(const QString &account,
                                                 std::function<bool(const QString &)> isOutgoing,
-                                                std::function<QString(const QByteArray &)> bodyHash)
+                                                std::function<QString(const QByteArray &)> bodyHash,
+                                                std::function<QStringList(const QByteArray &)> bodyParts)
 {
     if (m_migrationThread)
         return;
@@ -804,7 +805,8 @@ void MaintenanceScheduler::startCacheMigrations(const QString &account,
 
     m_migrationThread = QThread::create([this, steps, account, quietWriters,
                                          isOutgoing = std::move(isOutgoing),
-                                         bodyHash = std::move(bodyHash)] {
+                                         bodyHash = std::move(bodyHash),
+                                         bodyParts = std::move(bodyParts)] {
         QElapsedTimer runClock;
         runClock.start();
         const QString connection = QStringLiteral("mailstore-migrations");
@@ -842,7 +844,7 @@ void MaintenanceScheduler::startCacheMigrations(const QString &account,
                 QMetaObject::invokeMethod(this, [this, percent] {
                     reportMigration(percent);
                 }, Qt::QueuedConnection);
-            }, cancelled, bodyHash);
+            }, cancelled, bodyHash, bodyParts);
         }
 
         int recipients = 0;
