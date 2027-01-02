@@ -1369,7 +1369,7 @@ QString Score::explanation() const
     const QString verdictLine = verdict == Verdict::Spam
         ? QStringLiteral("Marked as spam (threshold %1)").arg(spamThreshold())
         : verdict == Verdict::Unsure
-        ? QStringLiteral("Not marked — below the spam threshold of %1").arg(spamThreshold())
+        ? QStringLiteral("Not marked - below the spam threshold of %1").arg(spamThreshold())
         : QStringLiteral("Not spam (threshold %1)").arg(spamThreshold());
     lines.append(QStringLiteral("%1  %2").arg(QString::number(total), width).arg(verdictLine));
     return lines.join(QLatin1Char('\n'));
@@ -1441,7 +1441,7 @@ Score score(const Message &msg, const Context &ctx)
             QStringLiteral("You took this message out of the spam folder"));
     } else if (ctx.inJunkFolder) {
         hit("junk-folder", JunkFolderWeight,
-            QStringLiteral("This message is in your Junk folder — you or your mail server "
+            QStringLiteral("This message is in your Junk folder - you or your mail server "
                            "put it there"));
     }
 
@@ -1548,7 +1548,7 @@ Score score(const Message &msg, const Context &ctx)
         out.verdict = Verdict::Ham;
         out.exemptReason =
             QStringLiteral("Sent from your own address %1 and never passed through a mail "
-                           "server — it was placed in this mailbox through your own login.")
+                           "server - it was placed in this mailbox through your own login.")
                 .arg(fromAddr);
         return out;
     }
@@ -1643,17 +1643,17 @@ Score score(const Message &msg, const Context &ctx)
     if (fromIsOwn && authFailed) {
         hit("own-address-forged", 100,
             QStringLiteral("Claims to be sent from your own address %1, but sender "
-                           "authentication failed — it was not").arg(fromAddr));
+                           "authentication failed - it was not").arg(fromAddr));
     } else if (fromIsOwn && !ctx.authPassed && !ctx.arcPassed && !ctx.authSubmitted) {
         hit("own-address-unverified", 100,
             QStringLiteral("Claims to be sent from your own address %1, but nothing "
-                           "vouches for it — your own server would have").arg(fromAddr));
+                           "vouches for it - your own server would have").arg(fromAddr));
     } else if (ctx.knownCorrespondent && authFailed) {
         // Decisive on its own: forging an address the user actually corresponds
         // with is targeted, not incidental.
         hit("known-contact-spoofed", 60,
             QStringLiteral("Claims to be %1, whom you have written to, but sender "
-                           "authentication failed — the address is probably forged")
+                           "authentication failed - the address is probably forged")
                 .arg(fromAddr));
     } else if (authFailed) {
         hit("auth-fail", 35,
@@ -1749,7 +1749,7 @@ Score score(const Message &msg, const Context &ctx)
         for (const QString &t : ctx.familiarTlds)
             dotted.append(QLatin1Char('.') + t);
         hit("unfamiliar-tld", 15,
-            QStringLiteral("You do not write to .%1 — your own mail goes to %2")
+            QStringLiteral("You do not write to .%1 - your own mail goes to %2")
                 .arg(fromTld, dotted.join(QStringLiteral(", "))));
     }
 
@@ -1920,7 +1920,7 @@ Score score(const Message &msg, const Context &ctx)
         if (hasConfusableLabel(shown.isEmpty() ? fromDomain : shown)) {
             hit("from-domain-confusable", 30,
                 QStringLiteral("The sender's domain mixes alphabets within one name: "
-                               "\"%1\" — a way of imitating a domain you trust")
+                               "\"%1\" - a way of imitating a domain you trust")
                     .arg(shown.isEmpty() ? fromDomain : shown));
         }
         // A bare address literal as the sender's domain. Legitimate mail is
@@ -1981,7 +1981,7 @@ Score score(const Message &msg, const Context &ctx)
     const QString msgid = firstValue(fields, QLatin1String("message-id"));
     if (msgid.isEmpty()) {
         hit("no-message-id", 18,
-            QStringLiteral("No Message-ID — normal mail software always writes one"));
+            QStringLiteral("No Message-ID - normal mail software always writes one"));
     } else {
         const int at = msgid.lastIndexOf(QLatin1Char('@'));
         QString midHostRaw = at > 0 ? msgid.mid(at + 1) : QString();
@@ -2015,7 +2015,7 @@ Score score(const Message &msg, const Context &ctx)
     const int received = countFields(fields, QLatin1String("received"));
     if (received == 0) {
         hit("no-received", 20,
-            QStringLiteral("No Received headers — the message did not travel through "
+            QStringLiteral("No Received headers - the message did not travel through "
                            "any mail server we can see"));
     } else if (received == 1 && receivedFromUnknownHost(firstValue(fields, QLatin1String("received")))) {
         // One hop, and the machine that handed it over had no name to give.
@@ -2075,7 +2075,7 @@ Score score(const Message &msg, const Context &ctx)
             // site's owner wrote: this is the signature of injected malware
             // sending mail, and nothing legitimate produces it.
             hit("php-eval-source", 40,
-                QStringLiteral("Sent by PHP code that exists only in memory — the mark of "
+                QStringLiteral("Sent by PHP code that exists only in memory - the mark of "
                                "a hacked website"));
         } else if (sourcePath.contains(QLatin1String("wp-content"), Qt::CaseInsensitive)
                    || sourcePath.contains(QLatin1String("wp-includes"), Qt::CaseInsensitive)
@@ -2142,7 +2142,7 @@ Score score(const Message &msg, const Context &ctx)
         // invisible characters inside one.
         if (hasConfusableWord(subject)) {
             hit("subject-confusable", 25,
-                QStringLiteral("Subject mixes alphabets within a word — a common way to "
+                QStringLiteral("Subject mixes alphabets within a word - a common way to "
                                "imitate a brand name"));
         }
         // Shouting alone is tacky, not criminal; weighted so it can only ever
@@ -2366,7 +2366,7 @@ Score score(const Message &msg, const Context &ctx)
             QRegularExpression::CaseInsensitiveOption);
         if (msg.html.contains(passwordRe)) {
             hit("html-password-form", 40,
-                QStringLiteral("The message contains a password box — a real sign-in page "
+                QStringLiteral("The message contains a password box - a real sign-in page "
                                "is never inside an email"));
         }
 
@@ -2540,7 +2540,7 @@ Score score(const Message &msg, const Context &ctx)
             if (hackedWordpressLink(url)) {
                 linkHit("hacked-wordpress-link", 15,
                         QStringLiteral("A link leads into a WordPress code directory, where "
-                                       "web pages do not live — the shape of a hacked "
+                                       "web pages do not live - the shape of a hacked "
                                        "website's landing page"));
             }
         }
@@ -2592,7 +2592,7 @@ Score score(const Message &msg, const Context &ctx)
                 if (extortionWords >= 2) {
                     hit("crypto-extortion", 50,
                         QStringLiteral("Demands payment to a cryptocurrency wallet and talks "
-                                       "of recordings, malware or your contacts — the shape "
+                                       "of recordings, malware or your contacts - the shape "
                                        "of the webcam extortion scam"));
                 } else {
                     hit("crypto-wallet", 15,
@@ -2821,6 +2821,39 @@ bool folderNameLooksJunk(const QString &mailBox)
     // Providers decorate the leaf ("Spam (2)", "Junk-E-Mail"); a substring test
     // on these two roots costs nothing and catches the decorated variants.
     return leaf.contains(QLatin1String("spam")) || leaf.contains(QLatin1String("junk"));
+}
+
+bool folderNameLooksTrash(const QString &mailBox)
+{
+    // Same shape as folderNameLooksJunk(): the leaf, lower-cased, against the
+    // names providers' web UIs and desktop clients create, in the languages
+    // the junk list covers. "Deleted Items" is Exchange/Outlook's; "Bin" and
+    // "Kôš" are Gmail's own names for its Trash in English (UK) and Slovak.
+    static const QStringList trashNames = {
+        QStringLiteral("trash"), QStringLiteral("bin"), QStringLiteral("deleted"),
+        QStringLiteral("deleted items"), QStringLiteral("deleted messages"),
+        QStringLiteral("papelera"), QStringLiteral("elementos eliminados"),
+        QStringLiteral("corbeille"), QStringLiteral("éléments supprimés"),
+        QStringLiteral("papierkorb"), QStringLiteral("gelöschte elemente"),
+        QStringLiteral("gelöschte objekte"), QStringLiteral("cestino"),
+        QStringLiteral("posta eliminata"), QStringLiteral("elementi eliminati"),
+        QStringLiteral("lixeira"), QStringLiteral("lixo"), QStringLiteral("itens excluídos"),
+        QStringLiteral("prullenbak"), QStringLiteral("verwijderde items"),
+        QStringLiteral("papirkurv"), QStringLiteral("slettede elementer"),
+        QStringLiteral("papperskorg"), QStringLiteral("borttagna objekt"),
+        QStringLiteral("roskakori"), QStringLiteral("poistetut"),
+        QStringLiteral("kosz"), QStringLiteral("elementy usunięte"),
+        QStringLiteral("koš"), QStringLiteral("odstraněná pošta"),
+        QStringLiteral("kôš"), QStringLiteral("odstránené položky"),
+        QStringLiteral("kuka"), QStringLiteral("törölt elemek"),
+        QStringLiteral("корзина"), QStringLiteral("удаленные"), QStringLiteral("удалённые"),
+        QStringLiteral("кошик"), QStringLiteral("видалені"),
+        QStringLiteral("已删除邮件"), QStringLiteral("已刪除郵件"), QStringLiteral("ごみ箱"),
+        QStringLiteral("휴지통")};
+    const QChar sep = mailBox.contains(QLatin1Char('/')) ? QLatin1Char('/')
+                                                         : QLatin1Char('.');
+    const QString leaf = mailBox.section(sep, -1).trimmed().toLower();
+    return trashNames.contains(leaf);
 }
 
 } // namespace SpamHeuristics

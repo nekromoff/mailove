@@ -245,6 +245,28 @@ int main(int argc, char **argv)
               "with no wallet the save is refused, not silently blanked");
     }
 
+    // setValue(): what the Look and feel and AI clients widgets write through.
+    {
+        check(cfg.save(QStringLiteral("# keep me\n[mcp]\n# enabled = false\nport = 1234\n")).isEmpty(),
+              "setValue: seed file saves");
+        check(cfg.setValue(QStringLiteral("mcp/enabled"), true).isEmpty(), "setValue: adds a key");
+        check(AdvancedConfig::b("mcp/enabled"), "setValue: added key reads back");
+        check(cfg.setValue(QStringLiteral("mcp/enabled"), false).isEmpty(), "setValue: rewrites a key");
+        check(!AdvancedConfig::b("mcp/enabled"), "setValue: rewritten key reads back");
+        check(cfg.text().count(QLatin1String("enabled = ")) == 2,
+              "setValue: one active line besides the commented one");
+        check(cfg.text().contains(QLatin1String("# keep me"))
+                  && cfg.text().contains(QLatin1String("port = 1234")),
+              "setValue: the rest of the file is kept");
+        check(cfg.setValue(QStringLiteral("avatars/enabled"), true).isEmpty()
+                  && AdvancedConfig::b("avatars/enabled"),
+              "setValue: a key in a missing group starts the group");
+        check(cfg.setValue(QStringLiteral("mcp/accounts"), QStringLiteral("a@x.org, b@y.org")).isEmpty()
+                  && AdvancedConfig::s("mcp/accounts") == QLatin1String("a@x.org, b@y.org"),
+              "setValue: string value");
+        check(!cfg.setValue(QStringLiteral("no/such"), 1).isEmpty(), "setValue: unknown key refused");
+    }
+
 
     QDir(QDir::tempPath() + QStringLiteral("/mailove-advancedconfigtest")).removeRecursively();
     std::printf("%s (%d failures)\n", failures == 0 ? "ALL PASS" : "FAILURES", failures);

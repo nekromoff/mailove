@@ -189,6 +189,23 @@ public:
     /// still there. Returns false when there was none.
     bool takeLegacySecret(QString *password);
 
+    /// The Trash and Junk mailboxes the account's server stated itself (RFC 6154
+    /// special-use over IMAP, the `role` property over JMAP), as last seen in a
+    /// folder listing. Empty when the server named none or the account has not
+    /// been listed yet. Kept per storage key so readers that never open the
+    /// account — the MCP server — can use the server's answer instead of
+    /// guessing from names. Name guesses are never stored here.
+    struct ServerFolderRoles {
+        QString trash;
+        QString junk;
+        bool known = false; ///< a listing has been recorded at all
+    };
+    static ServerFolderRoles serverFolderRoles(const QString &accountKey);
+    /// Records what one listing stated. Writes only when something changed.
+    static void setServerFolderRoles(const QString &accountKey, const QString &trash,
+                                     const QString &junk);
+    static void removeServerFolderRoles(const QString &accountKey);
+
     static QString walletKeyFor(const QString &user, const QString &host);
     static QString oauthWalletKeyFor(const QString &user, const QString &host);
 

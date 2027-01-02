@@ -974,12 +974,26 @@ QString calendarInviteText(const CalendarInvite &invite)
     return lines.join(QLatin1Char('\n'));
 }
 
+namespace
+{
+/// A QTextDocument that never loads anything. The stock one answers an <img>,
+/// a <link rel=stylesheet> or a background url with loadResource(), which reads
+/// local files for file: and relative URLs — so a hostile mail could make the
+/// client read from the disk just by being converted. Nothing a text rendering
+/// produces needs a resource: images are dropped or replaced by alt text.
+class InertTextDocument : public QTextDocument
+{
+protected:
+    QVariant loadResource(int, const QUrl &) override { return {}; }
+};
+} // namespace
+
 bool htmlIsBlank(const QString &html)
 {
     if (html.trimmed().isEmpty())
         return true;
     // Parse only, never laid out — see plainTextWithLinks().
-    QTextDocument doc;
+    InertTextDocument doc;
     doc.setHtml(html);
     const QString text = doc.toPlainText();
     for (const QChar c : text) {
@@ -1180,7 +1194,7 @@ QString plainTextWithLinks(const QString &html)
     // A bare QTextDocument, parse only: resources (images, stylesheets) are
     // requested at layout time, and nothing here ever lays out — so hostile
     // markup cannot make this fetch anything.
-    QTextDocument doc;
+    InertTextDocument doc;
     doc.setHtml(html);
 
     QString out;
@@ -1240,7 +1254,7 @@ QString plainTextWithLinks(const QString &html)
 
 QString htmlToMarkdown(const QString &html)
 {
-    QTextDocument doc;
+    InertTextDocument doc;
     doc.setHtml(html);
     // Images out — on the parsed document, not with a regex over the markup.
     // toMarkdown() would emit "![](cid:…)", a reference to a part of a message

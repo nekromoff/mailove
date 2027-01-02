@@ -19,6 +19,8 @@ Window {
 
     /// Emitted once the window is really gone, so Main.qml can drop its handle.
     signal finished()
+    /// A close request the composer turned down (Keep editing, failed save).
+    signal closeCancelled()
 
     title: sheet.windowTitle
     flags: Qt.Window
@@ -81,15 +83,18 @@ Window {
     function close() { sheet.close() }
     function openNew() { sheet.openNew() }
     function openDraft(d) { sheet.openDraft(d) }
+    function openJournal(e) { sheet.openJournal(e) }
     function openReply(r) { sheet.openReply(r) }
     function openForward(r) { sheet.openForward(r) }
     function openMailto(l) { sheet.openMailto(l) }
+    function needsCloseConfirm() { return sheet.needsCloseConfirm() }
 
     ComposeSheet {
         id: sheet
         anchors.fill: parent
         ui: win.ui
         inTab: false
+        onCloseCancelled: win.closeCancelled()
 
         onPresentRequested: {
             if (windowState.maximized)

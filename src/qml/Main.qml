@@ -42,9 +42,54 @@ Kirigami.ApplicationWindow {
             windowSettings.x = root.x
             windowSettings.y = root.y
         }
+        // With a tray icon and tray/closeToTray, closing hides the window;
+        // Quit from the tray menu sets trayQuit to take the real path.
+        if (Tray.closeToTray && !root.trayQuit && !root.quitPending) {
+            close.accepted = false
+            Tray.hideWindow()
+            return
+        }
+        // A composer with unsaved work gets its say first: the same prompt
+        // as closing it (Discard / Save as draft / Keep editing). The quit
+        // resumes once the composer has really gone — after a save, once the
+        // server has the draft — and is dropped if the composer stays.
+        if (composeWindow && composeWindow.needsCloseConfirm()) {
+            close.accepted = false
+            quitPending = true
+            composeWindow.close()
+            return
+        }
         // Closing the mail window means quitting — it is the only window
         // there is now that compose, settings and opened messages are tabs.
         Qt.quit()
+    }
+
+    /// A quit held back while the composer asks about unsaved work.
+    property bool quitPending: false
+    /// Quit chosen from the tray menu: closing must quit, not hide.
+    property bool trayQuit: false
+    Connections {
+        target: Tray
+        function onQuitRequested() {
+            root.trayQuit = true
+            root.close()
+        }
+    }
+    // tray/minimizeToTray: minimizing hides the window to the tray instead.
+    onVisibilityChanged: visibility => {
+        if (visibility === Window.Minimized && Tray.minimizeToTray)
+            Tray.hideWindow()
+    }
+    function resumeQuit() {
+        if (!quitPending) {
+            // A composer just went: any other leftover unsent message is
+            // offered now rather than at the next start.
+            Qt.callLater(root.offerJournal)
+            return
+        }
+        quitPending = false
+        // Later, not from inside the composer's own teardown.
+        Qt.callLater(function() { root.close() })
     }
 
     // Same category as the C++ trace, so QT_LOGGING_RULES='mailove.trace.debug=true'
@@ -127,8 +172,21 @@ Kirigami.ApplicationWindow {
     // queue entries with no server identity, so the pane swaps the message
     // list for a list of its own rather than pretending they are mail.
     property bool showingOutbox: false
-    readonly property color panelColor: uiSettings.bgColor !== ""
-        ? uiSettings.bgColor : Kirigami.Theme.backgroundColor
+    // The custom background is a light-theme choice: with view/darkMode on
+    // it is inverted so light text stays readable. Reading Advanced.text
+    // makes this re-evaluate on every advanced.conf save.
+    readonly property bool darkMode: { Advanced.text; return Advanced.get("view/darkMode") === true }
+    /// In dark mode the custom background is shown as its direct opposite,
+    /// each of red, green and blue flipped (#fefefe becomes #010101). Computed
+    /// on the fly: the stored color never changes, so switching back to light
+    /// shows the original again.
+    function inverted(c) {
+        const q = Qt.color(c)
+        return Qt.rgba(1 - q.r, 1 - q.g, 1 - q.b, q.a)
+    }
+    readonly property color panelColor: uiSettings.bgColor === ""
+        ? Kirigami.Theme.backgroundColor
+        : (darkMode ? inverted(uiSettings.bgColor) : uiSettings.bgColor)
 
     // True while a text field has focus. Single-letter shortcuts must not fire
     // mid-word in the search box or a rename field — the old list-only wiring
@@ -261,6 +319,79 @@ Kirigami.ApplicationWindow {
             accountSheet().open()
         }
         openExternalMailto()
+        offerJournal()
+    }
+
+    // ── Unsent messages from a previous session ──────────────────────────
+    // The composer journals what is being written (see ComposeSheet's
+    // autosave). An entry still there at start is a message a session ended
+    // on without sending, saving or discarding it — a crash, a kill, a
+    // logout. Each is offered back, newest first, for the current account.
+
+    function offerJournal() {
+        if (journalDialog.opened)
+            return
+        // An open composer is the user's current work; asking to replace it
+        // with an old one would be asking the wrong question.
+        if (composeWindow)
+            return
+        const list = Mail.composeJournal()
+        if (list.length > 0) {
+            journalDialog.entry = list[0]
+            journalDialog.open()
+        }
+    }
+
+    QQC2.Dialog {
+        id: journalDialog
+        property var entry: null
+        modal: true
+        anchors.centerIn: parent
+        parent: root.contentItem
+        title: "Restore unsent message?"
+        // No way out but a decision: Esc and clicks outside do nothing, and
+        // there is no "Later" — an unsent message is restored or discarded.
+        closePolicy: QQC2.Popup.NoAutoClose
+        contentItem: QQC2.Label {
+            width: Kirigami.Units.gridUnit * 22
+            wrapMode: Text.Wrap
+            text: {
+                const e = journalDialog.entry
+                if (!e)
+                    return ""
+                const subject = e.subject && e.subject.trim() !== "" ? e.subject : "(no subject)"
+                const to = e.bulkMode ? "a bulk list" : (e.to && e.to.trim() !== "" ? e.to : "no recipient yet")
+                const when = e.savedAt ? new Date(e.savedAt).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+                return "Mailove closed while this message was being written:\n\n"
+                     + "“" + subject + "” to " + to + "\n"
+                     + (when !== "" ? "last autosaved " + when + "\n" : "")
+                     + "\nRestore it to the composer, or discard it for good."
+            }
+        }
+        footer: QQC2.DialogButtonBox {
+            QQC2.Button {
+                text: "Restore"
+                icon.name: "document-open-recent"
+                QQC2.DialogButtonBox.buttonRole: QQC2.DialogButtonBox.AcceptRole
+                onClicked: {
+                    const e = journalDialog.entry
+                    journalDialog.entry = null
+                    journalDialog.close()
+                    composeSheet().openJournal(e) // opens and raises it
+                }
+            }
+            QQC2.Button {
+                text: "Discard"
+                icon.name: "edit-delete"
+                QQC2.DialogButtonBox.buttonRole: QQC2.DialogButtonBox.DestructiveRole
+                onClicked: {
+                    Mail.dropComposeJournal(journalDialog.entry.id)
+                    journalDialog.entry = null
+                    journalDialog.close()
+                    Qt.callLater(root.offerJournal)
+                }
+            }
+        }
     }
 
     /// mailto: links from other apps — this launch's own, or a later
@@ -284,7 +415,11 @@ Kirigami.ApplicationWindow {
     Connections {
         target: Mail
         function onExternalMailtoQueued() { root.openExternalMailto() }
-        function onAccountChanged() { root.openExternalMailto() }
+        function onAccountChanged() {
+            root.openExternalMailto()
+            // Entries are per account: switching may bring others into view.
+            root.offerJournal()
+        }
     }
 
     Connections {
@@ -400,7 +535,8 @@ Kirigami.ApplicationWindow {
         }
         // Drop the singleton handles before destroying, or the next open
         // would hand back a dead object.
-        if (page === composeWindow)
+        const wasComposer = page === composeWindow
+        if (wasComposer)
             composeWindow = null
         if (page === accountDialog)
             accountDialog = null
@@ -410,6 +546,8 @@ Kirigami.ApplicationWindow {
         // tabStack's children would put every later tab off by one.
         page.parent = null
         page.destroy()
+        if (wasComposer)
+            resumeQuit()
     }
 
     // One tab per double-clicked message; each owns its context and releases
@@ -501,7 +639,7 @@ Kirigami.ApplicationWindow {
             // Ciphertext or attachments: nothing the composer could
             // reconstruct, so the message stays in the Outbox un-sent.
             root.showingOutbox = true
-            root.showPassiveNotification("Send undone — the message is in the Outbox", "long")
+            root.showPassiveNotification("Send undone - the message is in the Outbox", "long")
         } else {
             root.showPassiveNotification("Nothing to undo", "short")
         }
@@ -575,11 +713,15 @@ Kirigami.ApplicationWindow {
                 composeWindow = composeWindowComponent.createObject(root)
                 composeWindow.finished.connect(function() {
                     root.composeWindow = null
+                    root.resumeQuit()
                 })
             } else {
                 composeWindow = composeComponent.createObject(tabStack)
                 addTab(composeWindow)
             }
+            composeWindow.closeCancelled.connect(function() {
+                root.quitPending = false
+            })
         }
         return composeWindow
     }
@@ -821,11 +963,20 @@ Kirigami.ApplicationWindow {
         // Same reason: folderHasUnread() is a plain invokable, and the count it
         // answers from is refreshed by a background recount.
         property bool hasUnread: false
+        /// Settings index of the account the folder belongs to, set by the
+        /// caller, and what the AI clients toggle acts on.
+        property int accountIndex: -1
+        property string mcpAccount: ""
+        property bool mcpVisible: false
         function refreshRenameBlocked() {
             renameBlocked = Mail.folderRenameBlockedReason(mailBox)
             hasUnread = Mail.folderHasUnread(mailBox)
         }
-        onAboutToShow: refreshRenameBlocked()
+        onAboutToShow: {
+            refreshRenameBlocked()
+            mcpAccount = Mcp.enabled ? Mcp.accountIdAt(accountIndex) : ""
+            mcpVisible = mcpAccount !== "" && Mcp.folderVisible(mcpAccount, mailBox)
+        }
 
         // Right-clicking a folder in another account switches to it, and the
         // menu opens before that connection is up — so the first answer is
@@ -889,6 +1040,23 @@ Kirigami.ApplicationWindow {
                     Mail.folderDeleteIsPermanent(folderMenu.mailBox)
                 confirmFolderDelete.open()
             }
+        }
+        // Set apart at the bottom: it changes what AI clients may read, not
+        // the folder. Shown only while the MCP server is on.
+        QQC2.MenuSeparator {
+            visible: folderMenu.mcpAccount !== ""
+            height: visible ? implicitHeight : 0
+        }
+        QQC2.MenuItem {
+            visible: folderMenu.mcpAccount !== ""
+            height: visible ? implicitHeight : 0
+            text: "Visible to AI clients"
+            icon.source: "qrc:/icons/robot.svg"
+            icon.color: Kirigami.Theme.textColor
+            checkable: true
+            checked: folderMenu.mcpVisible
+            onTriggered: Mcp.setFolderVisible(folderMenu.mcpAccount, folderMenu.mailBox,
+                                              !folderMenu.mcpVisible)
         }
     }
 
@@ -963,7 +1131,7 @@ Kirigami.ApplicationWindow {
             QQC2.Label {
                 Layout.fillWidth: true
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: qsTr("This runs once. Your mail is not being re-downloaded — "
+                text: qsTr("This runs once. Your mail is not being re-downloaded - "
                            + "everything needed is already on this computer.")
                 wrapMode: Text.WordWrap
                 opacity: 0.7
@@ -1049,7 +1217,7 @@ Kirigami.ApplicationWindow {
                 text: confirmFolderDelete.permanent
                       ? "“" + confirmFolderDelete.name + "” and everything in it "
                         + "(including any subfolders) are removed from the server "
-                        + "permanently — this cannot be undone."
+                        + "permanently - this cannot be undone."
                       : "“" + confirmFolderDelete.name + "” and its subfolders "
                         + "are moved into the trash, with all the messages they hold. "
                         + "Deleting it again from there removes it for good."
@@ -1085,10 +1253,10 @@ Kirigami.ApplicationWindow {
         contentItem: QQC2.Label {
             text: confirmPermanentDelete.rows.length === 1
                   ? "This message is in the trash. Deleting it here removes it "
-                    + "from the server permanently — this cannot be undone."
+                    + "from the server permanently - this cannot be undone."
                   : confirmPermanentDelete.rows.length + " messages are in the trash. "
                     + "Deleting them here removes them from the server permanently "
-                    + "— this cannot be undone."
+                    + "- this cannot be undone."
             wrapMode: Text.Wrap
         }
     }
@@ -1261,7 +1429,7 @@ Kirigami.ApplicationWindow {
                     // Named after the button's own tooltip rather than
                     // described by shape — the icon is theme-supplied and is
                     // not a gear.
-                    : "Welcome to Mailove! Add an account to get started — Settings, top right."
+                    : "Welcome to Mailove! Add an account to get started - Settings, top right."
                 font.bold: !Mail.hasAccount && !Mail.accountIsLocal
                 elide: Text.ElideRight
                 opacity: 0.8
@@ -1337,7 +1505,7 @@ Kirigami.ApplicationWindow {
                 icon.name: "edit-undo"
                 highlighted: true
                 onClicked: root.undoLastSend()
-                QQC2.ToolTip.text: "Bring the message back into the composer"
+                QQC2.ToolTip.text: "Bring the message back into the composer."
                     + (uiSettings.shortcutUndoSend !== ""
                        ? " (" + uiSettings.shortcutUndoSend + ")" : "")
                 QQC2.ToolTip.visible: hovered
@@ -1384,8 +1552,8 @@ Kirigami.ApplicationWindow {
                 text: "Cancel"
                 icon.name: "dialog-cancel"
                 onClicked: Mail.cancelBulk()
-                QQC2.ToolTip.text: "Stop the bulk send: the message on the wire finishes, "
-                                   + "every one still waiting is dropped"
+                QQC2.ToolTip.text: "Stop the bulk send. The message being sent finishes; "
+                                   + "the rest are dropped."
                 QQC2.ToolTip.visible: hovered
             }
             QQC2.ToolButton {
@@ -2207,6 +2375,7 @@ Kirigami.ApplicationWindow {
                                                             if (mouse.button === Qt.RightButton) {
                                                                 folderMenu.mailBox = folderDelegate.mailBox
                                                                 folderMenu.name = folderDelegate.name
+                                                                folderMenu.accountIndex = Mail.currentAccount
                                                                 folderMenu.popup()
                                                                 return
                                                             }
@@ -2396,6 +2565,7 @@ Kirigami.ApplicationWindow {
                                                                     accountSection.index, box)
                                                                 folderMenu.mailBox = box
                                                                 folderMenu.name = nm
+                                                                folderMenu.accountIndex = accountSection.index
                                                                 folderMenu.popup()
                                                             }
                                                         }
@@ -2954,8 +3124,8 @@ Kirigami.ApplicationWindow {
                                     var n = Mail.incomingCount
                                     var what = n === 1 ? "1 message" : n + " messages"
                                     return Mail.connected
-                                        ? what + " moved here — arriving shortly"
-                                        : what + " moved here — will appear when you reconnect"
+                                        ? what + " moved here - arriving shortly"
+                                        : what + " moved here - will appear when you reconnect"
                                 }
                             }
 
@@ -4357,7 +4527,7 @@ Kirigami.ApplicationWindow {
                                                 return "No matching messages"
                                             if (Mail.accountIsLocal || Mail.connected)
                                                 return "No messages"
-                                            return "Offline — nothing cached for this folder"
+                                            return "Offline - nothing cached for this folder"
                                         }
                                         icon.name: "mail-folder-inbox"
                                     }
@@ -4380,7 +4550,7 @@ Kirigami.ApplicationWindow {
                                         anchors.bottomMargin: Kirigami.Units.largeSpacing
                                         visible: Mail.searching && messageList.count > 0
                                         padding: Kirigami.Units.smallSpacing
-                                        text: "Searching — " + Mail.searchFound + " found"
+                                        text: "Searching - " + Mail.searchFound + " found"
                                         background: Kirigami.ShadowedRectangle {
                                             radius: Kirigami.Units.cornerRadius
                                             color: Kirigami.Theme.backgroundColor

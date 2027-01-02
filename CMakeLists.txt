@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(mailove VERSION 3.9.1 LANGUAGES CXX)
+project(mailove VERSION 4.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,6 +68,10 @@ qt_add_executable(mailove
     src/updatecheck.h
     src/mailclient.cpp
     src/mailclient.h
+    src/composejournal.cpp
+    src/composejournal.h
+    src/traycontroller.cpp
+    src/traycontroller.h
     src/accountstore.cpp
     src/accountstore.h
     src/mimeutils.cpp
@@ -123,7 +127,34 @@ qt_add_executable(mailove
     src/keydiscovery.h
     src/pgpkeymodel.cpp
     src/pgpkeymodel.h
+    src/mcppolicy.cpp
+    src/mcppolicy.h
+    src/mcpserver.cpp
+    src/mcpserver.h
+    src/mcpcontroller.cpp
+    src/mcpcontroller.h
+    src/mcpbridge.cpp
+    src/mcpbridge.h
 )
+
+# The MCP server may not reference secrets or write paths; this fails the build
+# if it does (see tools/check-mcp-isolation.cmake for what and why). The
+# controller is left out on purpose: it owns the HTTP transport's token.
+set(MAILOVE_MCP_ISOLATED_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/mcpserver.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/mcpserver.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/mcppolicy.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/mcppolicy.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/mcpbridge.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/mcpbridge.h)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/mcp-isolation.stamp
+    COMMAND ${CMAKE_COMMAND} "-DSOURCES=${MAILOVE_MCP_ISOLATED_SOURCES}"
+            -DSTAMP=${CMAKE_CURRENT_BINARY_DIR}/mcp-isolation.stamp
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-mcp-isolation.cmake
+    DEPENDS ${MAILOVE_MCP_ISOLATED_SOURCES} tools/check-mcp-isolation.cmake
+    COMMENT "Checking that the MCP server cannot reach secrets or write paths"
+    VERBATIM)
+add_custom_target(mcp-isolation-check
+    DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/mcp-isolation.stamp)
+add_dependencies(mailove mcp-isolation-check)
 
 # Must be set before qt_add_qml_module(), which bakes the autogen path into the
 # metatypes dependency. Keeps mailove_autogen/ out of the build root.
@@ -133,6 +164,7 @@ set_target_properties(mailove PROPERTIES
 set_source_files_properties(src/qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
 set_source_files_properties(src/qml/AccountSheet.qml PROPERTIES QT_RESOURCE_ALIAS AccountSheet.qml)
 set_source_files_properties(src/qml/AdvancedSheet.qml PROPERTIES QT_RESOURCE_ALIAS AdvancedSheet.qml)
+set_source_files_properties(src/qml/AiClientsPage.qml PROPERTIES QT_RESOURCE_ALIAS AiClientsPage.qml)
 set_source_files_properties(src/qml/LogSheet.qml PROPERTIES QT_RESOURCE_ALIAS LogSheet.qml)
 set_source_files_properties(src/qml/MessageViewer.qml PROPERTIES QT_RESOURCE_ALIAS MessageViewer.qml)
 set_source_files_properties(src/qml/ComposeSheet.qml PROPERTIES QT_RESOURCE_ALIAS ComposeSheet.qml)
@@ -165,6 +197,7 @@ qt_add_qml_module(mailove
         src/qml/Main.qml
         src/qml/AccountSheet.qml
         src/qml/AdvancedSheet.qml
+        src/qml/AiClientsPage.qml
         src/qml/LogSheet.qml
         src/qml/KeyManagerSheet.qml
         src/qml/NewKeyDialog.qml
@@ -187,6 +220,12 @@ qt_add_resources(mailove "about"
     FILES ABOUT.md
 )
 
+# Icons the system theme does not have (Breeze has no robot).
+qt_add_resources(mailove "icons"
+    PREFIX "/"
+    FILES icons/robot.svg
+)
+
 target_link_libraries(mailove PRIVATE
     Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql
     # Widgets: for KDE's native, widget-based file pickers only (see main.cpp).
@@ -201,6 +240,15 @@ target_link_libraries(mailove PRIVATE
     PkgConfig::LIBCRYPTO
     SQLite::SQLite3
 )
+
+# Whole-app dark mode (view/darkMode) switches the KDE color scheme, which the
+# Kirigami desktop style follows. Optional: without it only message content
+# is drawn dark.
+find_package(KF6ColorScheme 6.6 QUIET)
+if(KF6ColorScheme_FOUND)
+    target_link_libraries(mailove PRIVATE KF6::ColorScheme)
+    target_compile_definitions(mailove PRIVATE MAILOVE_HAVE_COLORSCHEME)
+endif()
 
 # src/saslnoise.cpp's __fprintf_chk only replaces the XOAUTH2 plugin's if the
 # plugin, dlopen'd long after startup, can see it — which takes it being in the
@@ -634,10 +682,17 @@ target_compile_definitions(jmapbackendtest PRIVATE
     JMAP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 target_link_libraries(jmapbackendtest PRIVATE Qt6::Core Qt6::Network KPim6::Mime)
 
+# The compose journal — entries read back whole, writes and removals in order,
+# account scoping, no path escape, owner-only files. Exit 0 = all passed.
+qt_add_executable(composejournaltest tests/composejournaltest.cpp
+    src/composejournal.cpp src/composejournal.h)
+target_include_directories(composejournaltest PRIVATE src)
+target_link_libraries(composejournaltest PRIVATE Qt6::Core)
+
 set(_mailove_tests attachmenttest viewertest cssegresstest sanitizertest updatechecktest dkimtest dkimchecktool rawfidelitytest
                  fidelitytool pgpmimetest securewipetest spamtool storetest migrationtest
                  journaltest outboxtest diagnosticslogtest settingsbackuptest uisettingstest
-                 jmapsessiontest jmaprequesttest jmapbackendtest)
+                 jmapsessiontest jmaprequesttest jmapbackendtest composejournaltest)
 
 # Checks what SecureWipe guarantees, and pins the one thing it deliberately
 # refuses to do (overwrite a shared buffer, which would wipe a private copy and
@@ -682,6 +737,38 @@ qt_add_executable(advancedconfigtest tests/advancedconfigtest.cpp
 target_include_directories(advancedconfigtest PRIVATE src)
 target_link_libraries(advancedconfigtest PRIVATE Qt6::Core)
 set_target_properties(advancedconfigtest PROPERTIES RUNTIME_OUTPUT_DIRECTORY tests)
+
+# Which accounts and folders the MCP server may show: account lists, folder
+# overrides, specificity and the Junk/Trash default. Pure logic.
+qt_add_executable(mcppolicytest tests/mcppolicytest.cpp
+    src/mcppolicy.cpp src/mcppolicy.h
+    src/advancedconfig.cpp src/advancedconfig.h)
+target_include_directories(mcppolicytest PRIVATE src)
+target_link_libraries(mcppolicytest PRIVATE Qt6::Core)
+set_target_properties(mcppolicytest PROPERTIES RUNTIME_OUTPUT_DIRECTORY tests)
+
+# The MCP server over a real loopback socket against a throwaway cache: token,
+# Host/Origin, size and method checks, lockout, and every tool's answer
+# including what McpPolicy hides. Never touches the real config or wallet.
+qt_add_executable(mcpservertest tests/mcpservertest.cpp
+    src/mcpcontroller.cpp src/mcpcontroller.h
+    src/mcpbridge.cpp src/mcpbridge.h
+    src/mcpserver.cpp src/mcpserver.h
+    src/mcppolicy.cpp src/mcppolicy.h
+    src/accountstore.cpp src/accountstore.h src/mailbackend.h
+    src/mailstore.cpp src/mailstore.h
+    src/mimeutils.cpp src/mimeutils.h
+    src/pgpmime.cpp src/pgpmime.h
+    src/messagelistmodel.cpp src/messagelistmodel.h
+    src/attachmentstore.cpp src/attachmentstore.h
+    src/spamheuristics.cpp src/spamheuristics.h
+    src/publicsuffixlist.cpp src/publicsuffixlist.h
+    src/advancedconfig.cpp src/advancedconfig.h)
+target_include_directories(mcpservertest PRIVATE src)
+target_link_libraries(mcpservertest PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Sql
+    KPim6::Mime Qt6Keychain::Qt6Keychain PkgConfig::ZSTD)
+target_compile_definitions(mcpservertest PRIVATE MAILOVE_VERSION="${PROJECT_VERSION}")
+set_target_properties(mcpservertest PROPERTIES RUNTIME_OUTPUT_DIRECTORY tests)
 
 # Pass/fail companion to spamtool: every rule fires on the shape it was written
 # for, and none of the ham corpus below the unsure threshold moves. The second

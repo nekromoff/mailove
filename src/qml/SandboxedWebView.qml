@@ -22,6 +22,23 @@ WebEngineView {
     settings.autoLoadImages: true
     settings.hyperlinkAuditingEnabled: false
 
+    // view/darkMode: the app is dark, so is the content (the engine's own
+    // dark rendering).
+    // A Binding, not a plain assignment, because forceDarkMode only exists
+    // from Qt 6.7 and the build supports 6.5: on an older Qt it is skipped
+    // instead of failing the whole viewer.
+    property bool forceDark: Advanced.get("view/darkMode") === true
+    Connections {
+        target: Advanced
+        function onReloaded() { view.forceDark = Advanced.get("view/darkMode") === true }
+    }
+    Binding {
+        target: view.settings
+        property: "forceDarkMode"
+        value: view.forceDark
+        when: "forceDarkMode" in view.settings
+    }
+
     // Defining this handler replaces WebEngine's default console logging.
     // Chromium reports a CSP refusal once per occurrence of the same URL in
     // the page and ends each message with the source snippet's own newline —

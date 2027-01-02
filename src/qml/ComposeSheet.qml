@@ -63,8 +63,19 @@ Item {
     // colorSet is applied on the content ColumnLayout below (Kirigami.Theme
     // attaches to Items, not the Window). Input fields opt back into the
     // View set (white). A user bgColor override still wins.
-    readonly property color panelColor: ui && ui.bgColor !== ""
-        ? ui.bgColor : content.Kirigami.Theme.backgroundColor
+    // Custom background inverted in dark mode (see Main.qml's panelColor).
+    readonly property bool darkMode: { Advanced.text; return Advanced.get("view/darkMode") === true }
+    /// In dark mode the custom background is shown as its direct opposite,
+    /// each of red, green and blue flipped (#fefefe becomes #010101). Computed
+    /// on the fly: the stored color never changes, so switching back to light
+    /// shows the original again.
+    function inverted(c) {
+        const q = Qt.color(c)
+        return Qt.rgba(1 - q.r, 1 - q.g, 1 - q.b, q.a)
+    }
+    readonly property color panelColor: !ui || ui.bgColor === ""
+        ? content.Kirigami.Theme.backgroundColor
+        : (darkMode ? inverted(ui.bgColor) : ui.bgColor)
 
     property list<url> attachments
     property bool focusBodyOnOpen: false
@@ -291,10 +302,153 @@ Item {
     /// and the deferred quote goes into the draft just like into a send.
     function saveDraftNow() {
         docHandler.flushQuoteStream()
-        Mail.saveDraft(toField.text, ccField.text, bccField.text,
+        Mail.saveDraft(draftTo(), ccField.text, bccField.text,
                        subjectField.text, bodyEdit.text, attachments,
                        sourceDraftUid, pgpSign, pgpEncrypt, resolvedAppendQuote(), appendStrip,
                        replyInReplyTo, replyReferences)
+    }
+
+    /// The To of a saved draft. In bulk mode the list is what the user is
+    /// working on and the hidden To field is stale, so the list goes in —
+    /// reopened, it comes back as an ordinary To the user can re-bulk.
+    function draftTo() {
+        return bulkMode ? bulkList.join(", ") : toField.text
+    }
+
+    // ── Autosave: the local journal ─────────────────────────────────────
+    // A composer with unsaved edits writes its state to a local file within
+    // seconds of a change (Mail.journalCompose, see ComposeJournal) — nothing
+    // goes to the server. A crash, a killed session or a misclick then costs
+    // at most those seconds: on the next start the leftover entry is offered
+    // back. The
+    // entry goes when the message does — sent, saved as a draft, discarded,
+    // or closed with nothing to lose. Closing and quitting still ask first.
+    //
+    // Never for a message set to be encrypted: that one goes through the key
+    // checks, and its text is not to sit in the clear on disk.
+
+    /// This composer session's journal entry; a new one per open*().
+    property string journalId: ""
+    /// snapshot() as of the last write, so an unchanged composer is not
+    /// written again.
+    property var journalState: null
+    /// Set by openJournal(): a restored message counts as unsaved work from
+    /// the start, so closing it asks instead of dropping it silently.
+    property bool restored: false
+
+    function resetJournal() {
+        journalGapMs = 0
+        journalLastWrite = 0
+        journalId = Mail.newComposeJournalId()
+        journalState = null
+        restored = false
+    }
+    function dropJournal() {
+        if (journalId !== "")
+            Mail.dropComposeJournal(journalId)
+        journalState = null
+    }
+
+    function journalTick() {
+        if (sending || closingConfirmed || docHandler.quoteStreaming)
+            return
+        if (pgpEncrypt) {
+            // Switched to encrypted after an entry was written: that entry
+            // is plain text of a message that is not to be, so it goes.
+            if (journalState)
+                dropJournal()
+            return
+        }
+        if (!isModified())
+            return // an untouched reply or resumed draft is not worth an entry
+        if (journalState && !differsFrom(journalState))
+            return
+        // The checks above are free (field strings, the document's revision
+        // counter); the write is not. The body's HTML is read on the GUI
+        // thread — the document is being edited there, and handing a worker a
+        // copy costs more than the serialization itself. On an ordinary
+        // message that is a millisecond, so it is written on the next check
+        // after any change. A newsletter-sized quote makes it a felt stall, so
+        // it is timed: a slow write spaces the next one out (30 s, doubling
+        // up to 5 min), a quick one removes the spacing. The file write
+        // itself is off-thread.
+        const now = Date.now()
+        if (now - journalLastWrite < journalGapMs)
+            return
+        const snap = snapshot()
+        Mail.journalCompose(journalId, journalEntry())
+        const took = Date.now() - now
+        journalGapMs = took > journalSlowMs
+            ? Math.min(Math.max(journalGapMs * 2, journalSlowGapMs), journalMaxGapMs)
+            : 0
+        journalLastWrite = Date.now()
+        journalState = snap
+    }
+
+    function urlStrings(list) {
+        const out = []
+        for (let i = 0; i < list.length; ++i)
+            out.push(list[i].toString())
+        return out
+    }
+
+    /// Everything openJournal() needs to put the composer back as it was.
+    function journalEntry() {
+        return {
+            titleBase: titleBase,
+            to: toField.text,
+            cc: ccField.text,
+            bcc: bccField.text,
+            bulkMode: bulkMode,
+            bulk: bulkField.text,
+            subject: subjectField.text,
+            body: bodyEdit.text,
+            attachments: urlStrings(attachments),
+            appendQuote: appendQuote,
+            appendStrip: appendStrip,
+            inReplyTo: replyInReplyTo,
+            references: replyReferences,
+            sourceDraftUid: sourceDraftUid,
+            pgpSign: pgpSign
+        }
+    }
+
+    /// A reused composer is about to be overwritten by open*(): what the user
+    /// had typed is put in Drafts rather than lost to a click on Reply. Its
+    /// journal entry stays until the server has the copy, so offline it is
+    /// still offered back on the next start. An encrypted one is not stashed
+    /// (see above) — and is lost, as it was before.
+    function stashBeforeReuse() {
+        if (openedState && !closingConfirmed && !sending && isModified() && !pgpEncrypt) {
+            docHandler.flushQuoteStream()
+            Mail.journalCompose(journalId, journalEntry())
+            if (Mail.hasDraftsFolder)
+                Mail.stashDraft(draftTo(), ccField.text, bccField.text,
+                                subjectField.text, bodyEdit.text, attachments,
+                                sourceDraftUid, resolvedAppendQuote(), appendStrip,
+                                replyInReplyTo, replyReferences, journalId)
+        } else {
+            dropJournal()
+        }
+        resetJournal()
+    }
+
+    /// How often a change is looked for; the write follows on the next look.
+    readonly property int journalCheckMs: 2000
+    /// A write this long on the GUI thread is one the user felt.
+    readonly property int journalSlowMs: 100
+    /// Spacing after a slow write, and its ceiling.
+    readonly property int journalSlowGapMs: 30000
+    readonly property int journalMaxGapMs: 300000
+    property real journalGapMs: 0
+    property real journalLastWrite: 0
+
+    Timer {
+        id: journalTimer
+        interval: sheet.journalCheckMs
+        repeat: true
+        running: !sheet.sending && !sheet.closingConfirmed
+        onTriggered: sheet.journalTick()
     }
 
     /// The quoted original of a reply/forward too heavy for the editor: held
@@ -362,7 +516,10 @@ Item {
     /// actually edits something.
     property var openedState: null
     function captureOpenedState() {
-        openedState = {
+        openedState = snapshot()
+    }
+    function snapshot() {
+        return {
             to: toField.text,
             bulk: bulkField.text,
             cc: ccField.text,
@@ -376,20 +533,34 @@ Item {
         }
     }
     function isModified() {
+        if (restored)
+            return true
         if (!openedState)
             return hasContent()
-        return toField.text !== openedState.to
-            || bulkField.text !== openedState.bulk
-            || ccField.text !== openedState.cc
-            || bccField.text !== openedState.bcc
-            || subjectField.text !== openedState.subject
+        return differsFrom(openedState)
+    }
+    function differsFrom(state) {
+        return toField.text !== state.to
+            || bulkField.text !== state.bulk
+            || ccField.text !== state.cc
+            || bccField.text !== state.bcc
+            || subjectField.text !== state.subject
             // A quote still streaming bumps the revision without the user
             // touching anything; the fields above still catch real edits,
             // and the revision baseline is re-taken when the stream ends.
             || (!docHandler.quoteStreaming
-                && docHandler.documentRevision() !== openedState.bodyRevision)
-            || attachments.length !== openedState.attachCount
+                && docHandler.documentRevision() !== state.bodyRevision)
+            || attachments.length !== state.attachCount
     }
+
+    /// Whether closing this composer now would ask first — what the main
+    /// window checks before it lets the app quit.
+    function needsCloseConfirm() {
+        return !closingConfirmed && !sending && isModified()
+    }
+    /// The close this composer was asked for did not happen (Keep editing, or
+    /// the save meant to end it failed).
+    signal closeCancelled()
 
     // Escape closes the tab, which routes through close() below — so an edited
     // message gets the same confirmation as the tab's close button, and an
@@ -468,6 +639,9 @@ Item {
     /// closeRequested is withheld: the tab stays until the dialog resolves.
     function close() {
         if (closingConfirmed || sending || !isModified()) {
+            // Nothing to lose (or already dealt with): no entry to offer back.
+            if (!sending)
+                dropJournal()
             closeRequested()
             return
         }
@@ -494,6 +668,7 @@ Item {
     }
 
     function openNew() {
+        stashBeforeReuse()
         docHandler.cancelQuoteStream() // reused sheet: whatever was streaming is gone
         // A reused composer must not carry the last forward's origin into an
         // unrelated draft — that would mark a message nobody forwarded.
@@ -571,11 +746,41 @@ Item {
             bodyEdit.forceActiveFocus()
     }
 
+    /// e = an entry of Mail.composeJournal(): a message a previous session
+    /// left unsent in its composer, put back exactly as it was and under the
+    /// same journal entry, so further edits keep updating that one.
+    function openJournal(e) {
+        if (!e || e.id === undefined)
+            return
+        openNew()
+        journalId = e.id
+        restored = true
+        titleBase = e.titleBase || "Compose"
+        toField.text = e.to || ""
+        ccField.text = e.cc || ""
+        bccField.text = e.bcc || ""
+        bulkField.text = e.bulk || ""
+        bulkMode = e.bulkMode === true && bulkAvailable
+        subjectField.text = e.subject || ""
+        bodyEdit.text = e.body || ""
+        attachments = e.attachments || []
+        appendQuote = e.appendQuote || ""
+        appendStrip = e.appendStrip === true
+        replyInReplyTo = e.inReplyTo || ""
+        replyReferences = e.references || ""
+        sourceDraftUid = e.sourceDraftUid !== undefined ? e.sourceDraftUid : -1
+        if (e.pgpSign !== undefined)
+            pgpSign = e.pgpSign === true
+        if (ccField.text.length > 0 || bccField.text.length > 0)
+            content.ccExpanded = true
+    }
+
     /// d = Mail.draftData(): {to, cc, bcc, subject, body, uid}. Nothing is
     /// quoted or prefixed — the draft is resumed exactly as it was saved.
     function openDraft(d) {
         if (!d || d.subject === undefined)
             return
+        stashBeforeReuse()
         docHandler.cancelQuoteStream() // reused sheet: whatever was streaming is gone
         appendQuote = ""
         appendStrip = false
@@ -606,6 +811,7 @@ Item {
     function openReply(r) {
         if (!r || r.to === undefined)
             return
+        stashBeforeReuse()
         const t0 = Date.now()
         sourceDraftUid = -1
         forwardedFolder = ""
@@ -656,6 +862,7 @@ Item {
     function openForward(r) {
         if (!r || r.to === undefined)
             return
+        stashBeforeReuse()
         const t0 = Date.now()
         sourceDraftUid = -1
         forwardedFolder = ""
@@ -663,6 +870,10 @@ Item {
         titleBase = "Forward"
         replyInReplyTo = ""
         replyReferences = ""
+        // A forward goes to the To below, not to a bulk list left over from
+        // the last message this composer held.
+        bulkField.text = ""
+        bulkMode = false
         toField.text = r.to
         ccField.text = r.cc
         bccField.text = ""
@@ -801,10 +1012,12 @@ Item {
             // The draft this was resumed from is superseded — without this,
             // sending an edited draft leaves the old one behind.
             Mail.discardDraft(sheet.sourceDraftUid)
+            sheet.dropJournal()
             sheet.closingConfirmed = true
             sheet.close()
         }
         function onDraftSaved() {
+            sheet.dropJournal() // the server has it now
             // The superseded copy is removed by saveDraft() itself, in
             // sequence with the append — doing it from here raced the
             // refresh and briefly showed both.
@@ -814,6 +1027,9 @@ Item {
         // Sending failed: revert the Send button, keep this tab open, and show
         // the full server error in a dismissible dialog.
         function onSendFailed(error) {
+            // Whatever close was waiting on this (a save from the discard
+            // prompt, e.g. while quitting) is off.
+            sheet.closeCancelled()
             sheet.sending = false
             sendErrorDialog.heading = "Message not sent"
             sendErrorDialog.errorText = error
@@ -920,12 +1136,23 @@ Item {
         modal: true
         title: "Discard this message?"
 
+        /// Set by "Save as draft": the close is still on, pending the save.
+        property bool savingToClose: false
+        onAboutToShow: savingToClose = false
+        // However the prompt went away — Keep editing, Esc, a click outside —
+        // unless it was Discard or a save now under way, the close is off.
+        onClosed: {
+            if (!sheet.closingConfirmed && !savingToClose)
+                sheet.closeCancelled()
+        }
+
         // Discarding a resumed draft removes it outright — not to Trash.
         // Keeping it would mean "Discard" left the message sitting in
         // Drafts, which is the opposite of what it says. A no-op for a
         // message that was never a draft.
         function confirmDiscard() {
             Mail.discardDraft(sheet.sourceDraftUid)
+            sheet.dropJournal()
             sheet.closingConfirmed = true
             discardDialog.close()
             sheet.close()
@@ -946,6 +1173,7 @@ Item {
                 // once the server has actually taken it. Closing first would
                 // throw the message away if the APPEND failed.
                 onClicked: {
+                    discardDialog.savingToClose = true
                     discardDialog.close()
                     sheet.saveDraftNow()
                 }
@@ -959,7 +1187,7 @@ Item {
         contentItem: QQC2.Label {
             // Deleting an existing draft is not the same act as abandoning an
             // unsaved message, so it does not get the same wording.
-            text: sheet.sourceDraftUid > 0
+            text: sheet.titleBase === "Draft"
                 ? "This draft will be deleted from the Drafts folder.\n"
                   + "It does not go to Trash and cannot be recovered."
                 : "This message has not been sent."
@@ -1132,7 +1360,7 @@ Item {
                 text: "End link"
                 visible: linkDialog.editing
                 QQC2.DialogButtonBox.buttonRole: QQC2.DialogButtonBox.ActionRole
-                QQC2.ToolTip.text: "Keep the link and continue writing after it, unlinked"
+                QQC2.ToolTip.text: "Keep the link and continue writing after it, unlinked."
                 QQC2.ToolTip.visible: hovered
                 onClicked: {
                     docHandler.endLink()
@@ -1216,7 +1444,7 @@ Item {
                 clip: true
                 QQC2.TextArea {
                     id: bulkField
-                    placeholderText: "Bulk To — one address per line, or comma-separated"
+                    placeholderText: "Bulk To - one address per line, or comma-separated"
                     wrapMode: TextEdit.NoWrap
                     textFormat: TextEdit.PlainText
                     onTextChanged: sheet.refreshRecipientKeys()
@@ -1262,7 +1490,7 @@ Item {
             text: {
                 const n = sheet.bulkList.length
                 let t = n === 1 ? "1 recipient" : n + " recipients"
-                t += " — each gets a separate message"
+                t += " - each gets a separate message"
                 if (sheet.bulkInvalid.length > 0)
                     t += " · " + sheet.bulkInvalid.length + " not an address: "
                        + sheet.bulkInvalid.slice(0, 3).join(", ")
@@ -1384,7 +1612,7 @@ Item {
                         return "No OpenPGP key available for " + missing.join(", ")
                              + ". Look one up in Settings → Encryption → Manage keys."
                     return "Encrypt this message. The subject line is never "
-                         + "encrypted — it travels in the clear."
+                         + "encrypted - it travels in the clear."
                 }
                 QQC2.ToolTip.visible: hovered
             }
@@ -1397,7 +1625,7 @@ Item {
                 checked: sheet.pgpSign
                 onClicked: sheet.pgpSign = checked
                 QQC2.ToolTip.text: "Sign this message with your OpenPGP key, so "
-                                   + "recipients can tell it really came from you"
+                                   + "recipients can tell it really came from you."
                 QQC2.ToolTip.visible: hovered
             }
             // Key status for whoever is in the recipient fields. It lives
@@ -1434,8 +1662,8 @@ Item {
                              + "this message can be encrypted."
                     return "No OpenPGP key available for " + missing.join(", ")
                          + (Mail.accountPgpAutoWkd
-                            ? " — Mailove is asking their domain for one."
-                            : " — encryption is unavailable for this message.")
+                            ? " - Mailove is asking their domain for one."
+                            : " - encryption is unavailable for this message.")
                 }
                 QQC2.ToolTip.visible: hovered
                 HoverHandler { id: keyStatusHover }
@@ -1570,7 +1798,7 @@ Item {
             Layout.fillWidth: true
             visible: sheet.appendQuote.length > 0
             type: Kirigami.MessageType.Information
-            text: "The original message is large — its full content will be included below your text automatically when you send."
+            text: "The original message is large - its full content will be included below your text automatically when you send."
             actions: [
                 Kirigami.Action {
                     text: "Don't include"
@@ -1636,7 +1864,7 @@ Item {
             QQC2.ToolButton {
                 icon.name: "dialog-close"
                 onClicked: sheet.closeFind()
-                QQC2.ToolTip.text: "Close the find bar (Esc)"
+                QQC2.ToolTip.text: "Close the find bar (Esc)."
                 QQC2.ToolTip.visible: hovered
             }
         }

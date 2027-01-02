@@ -99,7 +99,7 @@ Debian / Ubuntu / KDE neon / KDE Linux and similar:
 ```bash
 sudo apt install cmake ninja-build extra-cmake-modules qt6-webengine-dev \
   kf6-kmime-dev kpim6-kimap-dev kpim6-ksmtp-dev qtkeychain-qt6-dev \
-  qt6-base-dev qt6-declarative-dev kf6-kirigami-dev \
+  qt6-base-dev qt6-declarative-dev kf6-kirigami-dev kf6-kcolorscheme-dev \
   libgpgmepp-dev libqgpgmeqt6-dev libzstd-dev libsqlite3-dev
 ```
 
@@ -108,7 +108,7 @@ Fedora:
 ```bash
 sudo dnf install cmake ninja-build extra-cmake-modules qt6-qtwebengine-devel \
   kf6-kmime-devel kimap-devel ksmtp-devel qtkeychain-qt6-devel \
-  qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kirigami-devel \
+  qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kirigami-devel kf6-kcolorscheme-devel \
   gpgmepp-devel qgpgme-qt6-devel libzstd-devel sqlite-devel
 ```
 
@@ -117,7 +117,7 @@ openSUSE Tumbleweed:
 ```bash
 sudo zypper install cmake ninja extra-cmake-modules qt6-webenginequick-devel \
   kf6-kmime-devel kimap-devel ksmtp-devel qtkeychain-qt6-devel \
-  qt6-base-devel qt6-declarative-devel kf6-kirigami-devel \
+  qt6-base-devel qt6-declarative-devel kf6-kirigami-devel kf6-kcolorscheme-devel \
   gpgmepp-devel qgpgmeqt6-devel libzstd-devel sqlite3-devel
 ```
 

@@ -3,6 +3,8 @@
 
 #include "accountstore.h"
 
+#include <QUrl>
+
 #include <QRegularExpression>
 
 #include <qt6keychain/keychain.h>
@@ -524,6 +526,54 @@ QVariantMap AccountStore::savePrefs(int index, const QVariantMap &d)
     return account;
 }
 
+/// settings() group for one account's stated roles. The storage key holds '@'
+/// and may hold '/', which QSettings reads as a group separator, so it is
+/// percent-encoded into a single key segment.
+static QString folderRolesGroup(const QString &accountKey)
+{
+    return QStringLiteral("folderRoles/")
+        + QString::fromLatin1(QUrl::toPercentEncoding(accountKey));
+}
+
+AccountStore::ServerFolderRoles AccountStore::serverFolderRoles(const QString &accountKey)
+{
+    ServerFolderRoles r;
+    if (accountKey.isEmpty())
+        return r;
+    QSettings s = settings();
+    s.beginGroup(folderRolesGroup(accountKey));
+    r.known = s.contains(QStringLiteral("trash")) || s.contains(QStringLiteral("junk"));
+    r.trash = s.value(QStringLiteral("trash")).toString();
+    r.junk = s.value(QStringLiteral("junk")).toString();
+    s.endGroup();
+    return r;
+}
+
+void AccountStore::setServerFolderRoles(const QString &accountKey, const QString &trash,
+                                        const QString &junk)
+{
+    if (accountKey.isEmpty())
+        return;
+    const ServerFolderRoles old = serverFolderRoles(accountKey);
+    if (old.known && old.trash == trash && old.junk == junk)
+        return;
+    QSettings s = settings();
+    s.beginGroup(folderRolesGroup(accountKey));
+    // Both written even when empty: "the server named no Trash" is an answer,
+    // and `known` is what tells it from "never listed".
+    s.setValue(QStringLiteral("trash"), trash);
+    s.setValue(QStringLiteral("junk"), junk);
+    s.endGroup();
+}
+
+void AccountStore::removeServerFolderRoles(const QString &accountKey)
+{
+    if (accountKey.isEmpty())
+        return;
+    QSettings s = settings();
+    s.remove(folderRolesGroup(accountKey));
+}
+
 int AccountStore::remove(int index)
 {
     QSettings s = settings();
@@ -539,6 +589,10 @@ int AccountStore::remove(int index)
         del->setKey(key);
         del->start();
     }
+
+    const QString delCacheKey = accounts.at(index).value(QStringLiteral("cacheKey")).toString();
+    removeServerFolderRoles(!delCacheKey.isEmpty() ? delCacheKey
+                                                   : delUser + QLatin1Char('@') + delHost);
 
     accounts.removeAt(index);
     writeAccountArray(s, accounts);

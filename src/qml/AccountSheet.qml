@@ -34,10 +34,21 @@ Item {
 
     // Chrome-gray panel (Window color set), same treatment as the compose
     // page; the user's bgColor override wins.
+    // Inverted in dark mode (see Main.qml's panelColor).
+    readonly property bool darkMode: { Advanced.text; return Advanced.get("view/darkMode") === true }
+    /// In dark mode the custom background is shown as its direct opposite,
+    /// each of red, green and blue flipped (#fefefe becomes #010101). Computed
+    /// on the fly: the stored color never changes, so switching back to light
+    /// shows the original again.
+    function inverted(c) {
+        const q = Qt.color(c)
+        return Qt.rgba(1 - q.r, 1 - q.g, 1 - q.b, q.a)
+    }
     Rectangle {
         anchors.fill: parent
-        color: sheet.ui && sheet.ui.bgColor !== ""
-               ? sheet.ui.bgColor : content.Kirigami.Theme.backgroundColor
+        color: !sheet.ui || sheet.ui.bgColor === ""
+               ? content.Kirigami.Theme.backgroundColor
+               : (sheet.darkMode ? sheet.inverted(sheet.ui.bgColor) : sheet.ui.bgColor)
     }
 
     /// The window's persisted UI settings object (set by Main.qml).
@@ -198,7 +209,7 @@ Item {
     function pgpKeyLabel(k) {
         const real = (k.name && k.name !== "") ? k.name : k.email
         const who = Demo.on && real ? Demo.text(real) : real
-        let label = (who && who !== "" ? who + " — " : "") + pgpShortFingerprint(Demo.on ? Demo.fingerprint(k.fingerprint) : k.fingerprint)
+        let label = (who && who !== "" ? who + " - " : "") + pgpShortFingerprint(Demo.on ? Demo.fingerprint(k.fingerprint) : k.fingerprint)
         if (k.missing)
             label += " (not in your keyring)"
         else if (k.revoked)
@@ -209,7 +220,7 @@ Item {
     }
 
     readonly property var pgpKeyLabels: {
-        const labels = ["None — do not sign or encrypt"]
+        const labels = ["None - do not sign or encrypt"]
         for (let i = 0; i < pgpKeyChoices.length; ++i)
             labels.push(pgpKeyLabel(pgpKeyChoices[i]))
         // Last entry, and not a key: an action. A user whose key lives in a
@@ -243,10 +254,10 @@ Item {
         if (pgpKeyFp === "") {
             if (Pgp.available && pgpKeyChoices.length === 0
                 && emailField.text.trim() !== "")
-                return "No usable key in your keyring carries this address — "
+                return "No usable key in your keyring carries this address - "
                      + "expired and revoked keys are not offered. Generate "
                      + "one, or pick \"Import a private key file…\" above to "
-                     + "point GnuPG at a key you already have — an exported "
+                     + "point GnuPG at a key you already have - an exported "
                      + "backup, or one from another machine."
             return ""
         }
@@ -270,7 +281,7 @@ Item {
                 return days <= 0
                     ? "This key expires today. Extend it in GnuPG."
                     : "This key expires in " + days + (days === 1 ? " day" : " days")
-                      + ". Extend it in GnuPG before it does — a key that has "
+                      + ". Extend it in GnuPG before it does - a key that has "
                       + "expired cannot sign, and your correspondents' copies "
                       + "need the new date."
         }
@@ -843,6 +854,17 @@ Item {
             }
             QQC2.ItemDelegate {
                 Layout.fillWidth: true
+                text: "AI clients"
+                icon.source: "qrc:/icons/robot.svg"
+                icon.color: Kirigami.Theme.textColor
+                highlighted: sheet.page === 6
+                onClicked: {
+                    aiClientsLoader.active = true
+                    sheet.page = 6
+                }
+            }
+            QQC2.ItemDelegate {
+                Layout.fillWidth: true
                 text: "Advanced"
                 icon.name: "configure-toolbars"
                 highlighted: sheet.page === 5
@@ -1078,7 +1100,7 @@ Item {
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
                 text: "Server settings are set up automatically. When you save, "
-                      + "your browser opens to log in and authorize Mailove."
+                      + "your browser opens to sign in and authorize Mailove."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -1097,8 +1119,8 @@ Item {
                     onClicked: Mail.copyOAuthSignInLink()
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                    QQC2.ToolTip.text: "Starts a new sign-in without opening the "
-                                       + "browser and copies its link. Open it in "
+                    QQC2.ToolTip.text: "Start a new sign-in without opening the "
+                                       + "browser and copy its link. Open it in "
                                        + "the browser signed in to this account."
                 }
             }
@@ -1130,8 +1152,8 @@ Item {
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
-                text: "Imported (archive) account. Change type to turn it into "
-                      + "a live account."
+                text: "This is an imported archive account. Change its type to "
+                      + "turn it into a live account."
             }
             QQC2.Label {
                 visible: sheet.jmapAccount
@@ -1222,9 +1244,8 @@ Item {
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
                 text: "The token is sent as an Authorization: Bearer header. "
                       + "Most JMAP servers issue one from their own settings "
-                      + "page — check with your provider. Mailove cannot obtain "
-                      + "one for you: its OAuth sign-in is only for Gmail and "
-                      + "Microsoft, both of which it talks to over IMAP."
+                      + "page - check with your provider. Mailove cannot obtain "
+                      + "one for you."
             }
             QQC2.CheckBox {
                 id: savePasswordBox
@@ -1287,8 +1308,8 @@ Item {
                 visible: !sheet.localAccount
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: "HTML mail carries a plain-text version alongside. "
-                      + "Disable to send plain text only."
+                text: "HTML mail also carries a plain-text version. When off, "
+                      + "only plain text is sent."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -1411,7 +1432,7 @@ Item {
                 text: "Look up recipient keys automatically"
                 onToggled: sheet.savePrefs()
                 QQC2.ToolTip.text: "Asks the recipient's own domain for a published "
-                                   + "key. Mailing someone already tells their "
+                                   + "key (Web Key Directory). Mailing someone already tells their "
                                    + "domain that much. Keyservers are never asked "
                                    + "without a click."
                 QQC2.ToolTip.visible: hovered
@@ -1497,7 +1518,7 @@ Item {
                         icon.name: "document-import"
                         text: "Import HTML…"
                         onClicked: signatureImportDialog.open()
-                        QQC2.ToolTip.text: "Replace the signature with the contents of an HTML file"
+                        QQC2.ToolTip.text: "Replace the signature with the contents of an HTML file."
                         QQC2.ToolTip.visible: hovered
                     }
                 }
@@ -1527,8 +1548,7 @@ Item {
                 }
                 QQC2.Label {
                     Layout.fillWidth: true
-                    text: "Added automatically to every message above the "
-                          + "quoted message."
+                    text: "Appears in every message, above the quoted text."
                     wrapMode: Text.Wrap
                     opacity: 0.8
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -1567,7 +1587,7 @@ Item {
             QQC2.Label {
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: "Used for message dates in the list and the reading pane."
+                text: "Applies to message dates in the list and the reading pane."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -1591,7 +1611,7 @@ Item {
             QQC2.Label {
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: "Checks for new email on this schedule. 0 to disable."
+                text: "Checks for new mail on this schedule. 0 turns it off."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -1673,7 +1693,7 @@ Item {
             QQC2.CheckBox {
                 id: authVerifyBox
                 Kirigami.FormData.label: ""
-                text: "Verify DKIM, ARC, SPF and DMARC (and COMPAUTH)"
+                text: "Verify DKIM, ARC, SPF and DMARC"
                 checked: Mail.authVerification
                 onToggled: sheet.setMail("authVerification", checked)
             }
@@ -1704,7 +1724,7 @@ Item {
             QQC2.Label {
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: "Larger messages are not stored locally. 0 caches everything."
+                text: "Larger messages are not stored locally. 0 stores everything."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
@@ -1756,7 +1776,7 @@ Item {
             QQC2.Label {
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: "Reclaim space that is taken by deleted messages. It takes "
+                text: "Reclaims space taken by deleted messages. This takes "
                       + "several minutes on a large cache and pauses syncing "
                       + "while it runs."
                 wrapMode: Text.Wrap
@@ -1824,7 +1844,7 @@ Item {
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
                         }
                         QQC2.Label {
-                            text: modelData.why + " — " + modelData.when
+                            text: modelData.why + " - " + modelData.when
                             wrapMode: Text.Wrap
                             opacity: 0.8
                             Layout.fillWidth: true
@@ -1924,12 +1944,12 @@ Item {
                 QQC2.Label {
                     opacity: 0.8
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
-                    text: "Below: email preview below the message list."
+                    text: "Below: the message preview is under the message list."
                 }
                 QQC2.Label {
                     opacity: 0.8
                     font.pointSize: Kirigami.Theme.smallFont.pointSize
-                    text: "Beside: email preview right of the message list."
+                    text: "Beside: the message preview is right of the message list."
                 }
             }
 
@@ -1987,7 +2007,7 @@ Item {
                 }
                 QQC2.Button {
                     icon.name: "edit-clear"
-                    QQC2.ToolTip.text: "Reset to theme default"
+                    QQC2.ToolTip.text: "Reset to theme default."
                     QQC2.ToolTip.visible: hovered
                     onClicked: {
                         sheet.setUi("bgColor", "")
@@ -2113,14 +2133,91 @@ Item {
             QQC2.Label {
                 Kirigami.FormData.label: ""
                 Layout.maximumWidth: Kirigami.Units.gridUnit * 22
-                text: "Pressing a label shortcut marks the selected messages "
-                      + "with that color (press again to clear the mark). "
-                      + "No label removes all labels from any marked message. "
-                      + "Defined colors appear next to the search bar as a "
-                      + "quick filter."
+                text: "A label shortcut colors the selected messages; press "
+                      + "again to clear. No label clears all. Colors also "
+                      + "filter next to the search bar."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
+            }
+
+            Kirigami.Separator {
+                Kirigami.FormData.label: "Others"
+                Kirigami.FormData.isSection: true
+            }
+
+            // Fronts view/darkMode in advanced.conf, like the box below.
+            QQC2.CheckBox {
+                id: darkMailBox
+                Kirigami.FormData.label: "Dark mode:"
+                text: "Use dark colors"
+                checked: Advanced.get("view/darkMode") === true
+                Connections {
+                    target: Advanced
+                    function onReloaded() {
+                        darkMailBox.checked = Advanced.get("view/darkMode") === true
+                    }
+                }
+                onToggled: {
+                    const err = Advanced.setValue("view/darkMode", checked)
+                    if (err !== "")
+                        checked = !checked
+                    else
+                        savedFlashTimer.restart()
+                }
+            }
+
+            // Fronts avatars/enabled in advanced.conf: the file stays the one
+            // place the setting lives, and the Advanced page shows the change.
+            QQC2.CheckBox {
+                id: avatarsBox
+                Kirigami.FormData.label: "Sender pictures:"
+                text: "Show sender pictures (Gravatar)"
+                checked: Advanced.get("avatars/enabled") === true
+                Connections {
+                    target: Advanced
+                    function onReloaded() {
+                        avatarsBox.checked = Advanced.get("avatars/enabled") === true
+                    }
+                }
+                onToggled: {
+                    const err = Advanced.setValue("avatars/enabled", checked)
+                    if (err !== "")
+                        checked = !checked
+                    else
+                        savedFlashTimer.restart()
+                }
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: ""
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+                text: "This sends hashes of email addresses to Gravatar. Use at your own risk."
+                wrapMode: Text.Wrap
+                opacity: 0.8
+                font.pointSize: Kirigami.Theme.smallFont.pointSize
+            }
+            QQC2.Button {
+                id: clearAvatarsButton
+                Kirigami.FormData.label: ""
+                text: "Clear cached pictures"
+                icon.name: "edit-clear-history"
+                // Disabled with nothing to clear, like the other cleanups.
+                // Recounted whenever this page is shown: pictures arrive while
+                // mail is read, with no signal of their own.
+                property int count: Mail.cachedAvatarCount()
+                enabled: count > 0
+                Connections {
+                    target: sheet
+                    function onPageChanged() {
+                        if (sheet.page === 2)
+                            clearAvatarsButton.count = Mail.cachedAvatarCount()
+                    }
+                }
+                onClicked: {
+                    Mail.clearAvatarCache()
+                    count = Mail.cachedAvatarCount()
+                    savedFlashTimer.restart()
+                }
             }
         }
         } // look ScrollView
@@ -2302,6 +2399,17 @@ Item {
             source: "AdvancedSheet.qml"
         }
 
+        // --- Page 6: AI clients ---
+        // Same lazy build as Advanced: most visits to Settings never open it.
+        Loader {
+            id: aiClientsLoader
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            active: false
+            asynchronous: true
+            source: "AiClientsPage.qml"
+        }
+
         } // StackLayout
         } // content RowLayout
 
@@ -2359,7 +2467,7 @@ Item {
                     // savePrefs(). Nothing pending is a state worth stating
                     // rather than a button worth offering — reconnecting on
                     // demand is the toolbar's Reconnect button, not this.
-                    text: Demo.on ? "Demo mode — not saved"
+                    text: Demo.on ? "Demo mode - not saved"
                         : sheet.connectionDirty ? "Save" : "All saved"
                     icon.name: Demo.on ? "dialog-cancel"
                         : sheet.connectionDirty ? "document-save" : "dialog-ok"

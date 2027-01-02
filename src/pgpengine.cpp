@@ -765,8 +765,8 @@ PgpSignatureInfo convertSignature(const GpgME::Signature &sig, const QList<PgpKe
         // octets, and every mailing list in the world rewrites them.
         out.detail = PgpEngine::tr(
             "The signature does not match the message as Mailove reconstructed "
-            "it. That happens whenever anything on the way — a mailing list, a "
-            "forwarder — rewrites the message, and Mailove cannot tell that apart "
+            "it. That happens whenever anything on the way - a mailing list, a "
+            "forwarder - rewrites the message, and Mailove cannot tell that apart "
             "from a bad signature, so it claims neither.");
     } else if (sig.status()) {
         out.status = PgpSignatureInfo::Error;

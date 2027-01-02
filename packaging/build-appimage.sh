@@ -173,6 +173,22 @@ for theme in breeze breeze-dark; do
   done
 done
 
+# 3d'. Breeze color schemes for view/darkMode. KColorSchemeManager reads them
+#      from share/color-schemes, and a host without Plasma has none, so dark
+#      mode would do nothing there. The library itself is linked and bundled
+#      by linuxdeploy; these are data files it cannot see.
+log "Bundling Breeze color schemes"
+IFS=: read -r -a _roots <<< "$icon_roots"
+for root in "${_roots[@]}"; do
+  [[ -f "$root/color-schemes/BreezeDark.colors" ]] || continue
+  mkdir -p "$appdir/usr/share/color-schemes"
+  cp -a "$root/color-schemes/BreezeDark.colors" "$root/color-schemes/BreezeLight.colors" \
+        "$appdir/usr/share/color-schemes/" 2>/dev/null || true
+  break
+done
+[[ -f "$appdir/usr/share/color-schemes/BreezeDark.colors" ]] \
+  || log "WARNING: BreezeDark.colors not found; dark mode will only darken message content"
+
 # 3e. The Wayland platform plugin. linuxdeploy-plugin-qt bundles xcb only, so
 #     on a Plasma Wayland session (which sets QT_QPA_PLATFORM=wayland) the
 #     AppImage died with 'Could not find the Qt platform plugin "wayland"'.

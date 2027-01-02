@@ -1385,7 +1385,7 @@ void applyJunkVerdict(QList<MessageListModel::Header> &rows, const QString &scop
         s.verdict = SpamHeuristics::Verdict::Spam;
         s.total = SpamHeuristics::JunkFolderWeight;
         s.hits.append({QStringLiteral("junk-folder"), SpamHeuristics::JunkFolderWeight,
-                       QStringLiteral("This message is in your Junk folder — you or your "
+                       QStringLiteral("This message is in your Junk folder - you or your "
                                       "mail server put it there")});
         h.spamScore = s.total;
         h.spamState = 1;
@@ -1445,7 +1445,14 @@ QList<MessageListModel::Header> MailStore::cachedHeaders(const QString &folder, 
 QList<MessageListModel::Header> MailStore::cachedHeadersByUids(const QString &folder,
                                                                const QList<qint64> &uids)
 {
-    if (!m_db.isOpen() || uids.isEmpty())
+    return cachedHeadersByUidsOn(m_db, scoped(folder), uids);
+}
+
+QList<MessageListModel::Header> MailStore::cachedHeadersByUidsOn(QSqlDatabase &db,
+                                                                 const QString &key,
+                                                                 const QList<qint64> &uids)
+{
+    if (!db.isOpen() || uids.isEmpty())
         return {};
     QList<MessageListModel::Header> rows;
     // SQLite's bound-parameter limit is comfortably above a search answer's
@@ -1456,19 +1463,19 @@ QList<MessageListModel::Header> MailStore::cachedHeadersByUids(const QString &fo
         QString marks;
         for (int i = 0; i < n; ++i)
             marks += i ? QStringLiteral(",?") : QStringLiteral("?");
-        QSqlQuery q(m_db);
+        QSqlQuery q(db);
         q.prepare(QStringLiteral("SELECT uid, subject, sender, date, seen, suspicious, auth, attach,"
                                  " color, crypto, spam_score, spam_state, spam_detail,"
                                  " IFNULL(remote_id, CAST(uid AS TEXT)), IFNULL(recipients, ''),"
                                  " forwarded, attach_n, ics_n"
                                  " FROM messages WHERE folder = ? AND soft_deleted = 0"
                                  " AND uid IN (") + marks + QLatin1Char(')'));
-        q.addBindValue(scoped(folder));
+        q.addBindValue(key);
         for (int i = 0; i < n; ++i)
             q.addBindValue(uids.at(at + i));
         rows += readHeaderRows(q);
     }
-    applyJunkVerdict(rows, scoped(folder));
+    applyJunkVerdict(rows, key);
     return rows;
 }
 
@@ -2264,6 +2271,76 @@ QByteArray MailStore::cachedBody(const QString &folder, qint64 uid)
     return {};
 }
 
+QByteArray MailStore::cachedBodyOn(QSqlDatabase &db, const QString &scopedFolder, qint64 uid)
+{
+    if (!db.isOpen())
+        return {};
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT raw FROM bodies WHERE folder = ? AND uid = ?"));
+    q.addBindValue(scopedFolder);
+    q.addBindValue(uid);
+    if (q.exec() && q.next())
+        return q.value(0).toByteArray();
+    return {};
+}
+
+QStringList MailStore::cachedFoldersOn(QSqlDatabase &db, const QString &account)
+{
+    QStringList out;
+    if (!db.isOpen() || account.isEmpty())
+        return out;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "SELECT mailbox FROM account_folders WHERE account = ? ORDER BY sortkey"));
+    q.addBindValue(account);
+    if (q.exec()) {
+        while (q.next())
+            out.append(q.value(0).toString());
+    }
+    return out;
+}
+
+QHash<QString, int> MailStore::folderCountsOn(QSqlDatabase &db, const QString &account)
+{
+    QHash<QString, int> out;
+    if (!db.isOpen() || account.isEmpty())
+        return out;
+    // A range on the scoped key rather than LIKE: the separator is \x1f, so
+    // every folder of the account sorts between "account\x1f" and
+    // "account\x20", and the (folder, …) index answers it without a scan of
+    // every other account's rows.
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT folder, COUNT(*) FROM messages"
+                             " WHERE folder >= ? AND folder < ? AND soft_deleted = 0"
+                             " GROUP BY folder"));
+    q.addBindValue(account + QChar(0x1f));
+    q.addBindValue(account + QChar(0x20));
+    if (!q.exec())
+        return out;
+    while (q.next())
+        out.insert(q.value(0).toString().section(QChar(0x1f), 1), q.value(1).toInt());
+    return out;
+}
+
+int MailStore::cryptoOn(QSqlDatabase &db, const QString &scopedFolder, qint64 uid)
+{
+    if (!db.isOpen())
+        return 0;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT crypto FROM messages WHERE folder = ? AND uid = ?"));
+    q.addBindValue(scopedFolder);
+    q.addBindValue(uid);
+    return q.exec() && q.next() ? q.value(0).toInt() : 0;
+}
+
+bool MailStore::ftsAvailableOn(QSqlDatabase &db)
+{
+    if (!db.isOpen())
+        return false;
+    QSqlQuery q(db);
+    return q.exec(QStringLiteral("SELECT 1 FROM sqlite_master WHERE name = 'fts'")) && q.next();
+}
+
 void MailStore::storeParts(const QString &folder, qint64 uid, const QList<PartRef> &parts)
 {
     storePartsOn(m_db, scoped(folder), uid, parts);
@@ -2490,11 +2567,13 @@ int MailStore::sweepOrphanAttachments()
     return removed;
 }
 
-QSqlDatabase MailStore::openWorkerConnection(const QString &name)
+QSqlDatabase MailStore::openWorkerConnection(const QString &name, bool readOnly)
 {
     QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
     db.setDatabaseName(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                        + QStringLiteral("/mailove.db"));
+    if (readOnly)
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY"));
     if (!db.open()) {
         qWarning() << "mailstore: worker connection failed:" << db.lastError().text();
         return {};

@@ -514,10 +514,17 @@ ColumnLayout {
             // Gravatar — and it takes the row back to text with no gap.
             Image {
                 id: senderAvatar
-                readonly property int px: Mail.avatarSize()
+                // Bumped on every Advanced save: avatarSource() and avatarSize()
+                // are plain invokables, and the Look and feel switch applies live.
+                property int rev: 0
+                Connections {
+                    target: Advanced
+                    function onReloaded() { senderAvatar.rev++ }
+                }
+                readonly property int px: { rev; return Mail.avatarSize() }
                 // None in demo mode: a real face would name the sender the fake
                 // words are hiding.
-                source: viewer.context && !Demo.on ? Mail.avatarSource(viewer.context.from) : ""
+                source: { rev; return viewer.context && !Demo.on ? Mail.avatarSource(viewer.context.from) : "" }
                 visible: status === Image.Ready
                 Layout.preferredWidth: visible ? px : 0
                 Layout.preferredHeight: visible ? px : 0
@@ -538,13 +545,13 @@ ColumnLayout {
             QQC2.ToolButton {
                 text: "← Reply"
                 onClicked: viewer.replyRequested(false)
-                QQC2.ToolTip.text: "Reply to the sender"
+                QQC2.ToolTip.text: "Reply to the sender."
                 QQC2.ToolTip.visible: hovered
             }
             QQC2.ToolButton {
                 text: "⇇ Reply all"
                 onClicked: viewer.replyRequested(true)
-                QQC2.ToolTip.text: "Reply to the sender and all recipients"
+                QQC2.ToolTip.text: "Reply to the sender and all recipients."
                 QQC2.ToolTip.visible: hovered
             }
             QQC2.ToolButton {
@@ -555,7 +562,7 @@ ColumnLayout {
                 // bytes as a message/rfc822 attachment, full fidelity. The
                 // filling line below counts down to it.
                 onPressAndHold: viewer.forwardAsAttachmentRequested()
-                QQC2.ToolTip.text: "Forward this message (hold to forward as attachment)"
+                QQC2.ToolTip.text: "Forward this message. Hold to forward it as an attachment."
                 QQC2.ToolTip.visible: hovered
 
                 // The hold made visible: a thin line filling left to right,
@@ -740,7 +747,7 @@ ColumnLayout {
                             Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
                             // No placeholder: none fits a box this narrow.
                             Accessible.name: "Other emoji"
-                            QQC2.ToolTip.text: "Type or paste any other emoji, then Enter"
+                            QQC2.ToolTip.text: "Type or paste any other emoji, then Enter."
                             QQC2.ToolTip.visible: hovered
                             Keys.onUpPressed:
                                 quickRow.children[viewer.quickReactions.length - 1]
@@ -764,7 +771,7 @@ ColumnLayout {
                     viewer.context.remoteContentAllowed = checked
                     web.url = viewer.context.htmlViewUrl() // re-render with the new policy
                 }
-                QQC2.ToolTip.text: "Allow this message to load remote images, styles and fonts (JavaScript stays off)"
+                QQC2.ToolTip.text: "Allow this message to load remote images, styles and fonts. JavaScript stays off."
                 QQC2.ToolTip.visible: hovered
             }
             SelectableValue {
@@ -916,7 +923,7 @@ ColumnLayout {
                     case "failed":
                         return "🔓 Could not decrypt"
                     case "partial":
-                        return "⚠ Partly encrypted — not decrypted"
+                        return "⚠ Partly encrypted - not decrypted"
                     default:
                         return ""
                     }
@@ -964,9 +971,9 @@ ColumnLayout {
                 icon.name: "download"
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
                 onClicked: Pgp.lookupWkd(viewer.senderAddress())
-                QQC2.ToolTip.text: "Ask the sender's own domain for their public "
+                QQC2.ToolTip.text: "Ask the sender's own domain for a published "
                                    + "key (Web Key Directory), then check the "
-                                   + "signature again"
+                                   + "signature again."
                 QQC2.ToolTip.visible: hovered
             }
 
@@ -998,8 +1005,8 @@ ColumnLayout {
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
                 font.bold: true
                 color: Kirigami.Theme.neutralTextColor
-                text: "⚠ Remote content is on — requests can carry this "
-                      + "decrypted message to a third party"
+                text: "Remote content is on. Its requests can reveal this "
+                      + "decrypted message to a third party."
             }
 
             // --- Sender authentication, on the same line, after encryption ---
@@ -1215,7 +1222,7 @@ ColumnLayout {
         Layout.bottomMargin: Kirigami.Units.smallSpacing
         visible: viewer.hasMessage && viewer.context.junkTextOnly && viewer.viewMode === "text"
         type: Kirigami.MessageType.Warning
-        text: "Spam folder — showing plain text for safety. Click HTML above to render this message anyway."
+        text: "Junk folder: shown as plain text for safety. Click HTML above to render it anyway."
     }
 
     Kirigami.Separator {
@@ -1281,7 +1288,7 @@ ColumnLayout {
         QQC2.ToolButton {
             icon.name: "dialog-close"
             onClicked: viewer.closeFind()
-            QQC2.ToolTip.text: "Close the find bar (Esc)"
+            QQC2.ToolTip.text: "Close the find bar (Esc)."
             QQC2.ToolTip.visible: hovered
         }
     }
@@ -1376,7 +1383,7 @@ ColumnLayout {
                             acceptedButtons: Qt.RightButton // right click = save to ~/Downloads
                             onTapped: viewer.context.saveAttachmentToDownloads(index)
                         }
-                        QQC2.ToolTip.text: "Click to open — right-click to save to Downloads"
+                        QQC2.ToolTip.text: "Click to open, right-click to save to Downloads."
                         QQC2.ToolTip.visible: hovered
                     }
                 }
@@ -1418,8 +1425,8 @@ ColumnLayout {
         contentItem: QQC2.Label {
             text: "\"" + confirmOpenDialog.attachmentName + "\" is a script, program "
                   + "or installer. Opening it can run code on this computer.\n\n"
-                  + "Only continue if you trust the sender — and remember the "
-                  + "sender address itself can be forged."
+                  + "Only continue if you trust the sender and the sender address "
+                  + "passes DKIM, SPF or DMARC verification."
             wrapMode: Text.Wrap
         }
     }

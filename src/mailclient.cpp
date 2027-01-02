@@ -3,6 +3,8 @@
 
 #include "mailclient.h"
 
+#include <QUuid>
+
 #include "advancedconfig.h"
 #include "demomode.h"
 #include "documenthandler.h"
@@ -607,7 +609,7 @@ MailClient::MailClient(QObject *parent)
     // message left is unknowable — so they surface as failed rows saying so,
     // never as silent resends (doc/OUTBOX_ROADMAP.md).
     if (m_store.recoverStaleOutbox(
-            accountKey(), tr("Interrupted while sending — it may already have been sent")))
+            accountKey(), tr("Interrupted while sending - it may already have been sent")))
         Q_EMIT errorOccurred(
             tr("A message was interrupted while sending. Check the Outbox."));
     refreshOutboxCount();
@@ -628,7 +630,7 @@ MailClient::MailClient(QObject *parent)
     if (!cachedInbox.isEmpty()) {
         m_messageModel.setHeaders(cachedInbox);
         // Real cache size from SQL — cachedInbox is one page (max 1000 rows).
-        setStatus(tr("INBOX — %1 cached")
+        setStatus(tr("INBOX - %1 cached")
                       .arg(m_store.cachedHeaderCount(m_selectedFolder)));
     }
 
@@ -891,6 +893,7 @@ void MailClient::setUpMaintenance()
                 shown.insert(it.key(), it.value());
         }
         m_unreadByAccount.insert(open, shown);
+        noteUnreadChanged();
         qCInfo(logUnread) << "pills <- cache recount for" << open << ":"
                           << describeCounts(shown)
                           << (m_serverCountedAccounts.contains(open)
@@ -1866,7 +1869,7 @@ void MailClient::importThunderbird(const QUrl &dir)
                     QMetaObject::invokeMethod(
                         this,
                         [this, unique, total] {
-                            setStatus(tr("Importing %1 — %2 messages").arg(unique).arg(total));
+                            setStatus(tr("Importing %1 - %2 messages").arg(unique).arg(total));
                         },
                         Qt::QueuedConnection);
                 }
@@ -1909,12 +1912,12 @@ void MailClient::importThunderbird(const QUrl &dir)
                 if (stopped) {
                     setStatus(tr("Import interrupted"));
                     Q_EMIT importFinished(false,
-                                          tr("Import of %1 was interrupted — what was already "
+                                          tr("Import of %1 was interrupted - what was already "
                                              "imported is browsable.")
                                               .arg(unique));
                     return;
                 }
-                setStatus(tr("Imported %1 — %2 in %3")
+                setStatus(tr("Imported %1 - %2 in %3")
                               .arg(unique)
                               .arg(countNoun(total, "message", "messages"))
                               .arg(countNoun(folders.size(), "folder", "folders")));
@@ -1999,7 +2002,7 @@ void MailClient::switchAccountInternal(int index, const QString &sessionPassword
     if (m_outboxInFlight)
         m_store.recordOutboxFailure(
             m_outboxInFlight,
-            tr("Interrupted while sending — it may already have been sent"), 0, true);
+            tr("Interrupted while sending - it may already have been sent"), 0, true);
     m_outboxBusy = false;
     m_outboxInFlight = 0;
     setUndoableSend(0, 0); // the row belongs to the account being left
@@ -2050,7 +2053,7 @@ void MailClient::switchAccountInternal(int index, const QString &sessionPassword
     Q_EMIT accountsChanged();
 
     if (m_acct.local) {
-        setStatus(tr("%1 — %2 messages")
+        setStatus(tr("%1 - %2 messages")
                       .arg(m_selectedFolder)
                       .arg(m_store.cachedHeaderCount(m_selectedFolder)));
         return;
@@ -2480,7 +2483,7 @@ void MailClient::applyOutgoingCrypto(const std::shared_ptr<KMime::Message> &msg,
             // Never a silent downgrade: the compose window is expected to have
             // asked already, so reaching here means something changed under it.
             Q_EMIT sendFailed(tr("No OpenPGP key for %1. The message was not "
-                                 "sent — encrypting to the others would leave "
+                                 "sent - encrypting to the others would leave "
                                  "them out, and sending in the clear is not "
                                  "something Mailove will do on its own.")
                                   .arg(missing.join(QStringLiteral(", "))));
@@ -2555,9 +2558,9 @@ void MailClient::applyOutgoingCrypto(const std::shared_ptr<KMime::Message> &msg,
                             if (signCancelled)
                                 signCancelled();
                             setStatus(encrypt
-                                          ? tr("Signing cancelled — sending encrypted "
+                                          ? tr("Signing cancelled - sending encrypted "
                                                "but unsigned")
-                                          : tr("Signing cancelled — sending unsigned"));
+                                          : tr("Signing cancelled - sending unsigned"));
                             if (encrypt)
                                 encryptStep(parts);
                             else
@@ -2699,7 +2702,7 @@ void MailClient::sendMail(const QString &to, const QString &cc, const QString &b
                 }
                 setBusy(false);
                 Q_EMIT mailSent();
-                setStatus(tr("Queued — will be sent when the connection is back"));
+                setStatus(tr("Queued - will be sent when the connection is back"));
                 refreshOutboxCount();
                 armOutboxTimer();
                 return;
@@ -2739,7 +2742,7 @@ void MailClient::sendMail(const QString &to, const QString &cc, const QString &b
                         return;
                     }
                     Q_EMIT mailSent();
-                    setStatus(tr("Queued — will be sent when the connection is back"));
+                    setStatus(tr("Queued - will be sent when the connection is back"));
                     refreshOutboxCount();
                     armOutboxTimer();
                     break;
@@ -2783,7 +2786,7 @@ void MailClient::sendMail(const QString &to, const QString &cc, const QString &b
         // counting the hold down, and saying it twice is noise.
         armOutboxTimer();
     } else {
-        setStatus(tr("Queued — will be sent when the connection is back"));
+        setStatus(tr("Queued - will be sent when the connection is back"));
     }
         });
 }
@@ -2923,7 +2926,7 @@ void MailClient::sendBulk(const QString &addresses, const QString &subject,
             QTimer::singleShot(0, this, [step, index] { (*step)(index + 1); });
         }, [this, signOff] {
             *signOff = true;
-            setStatus(tr("Signing cancelled — the bulk send goes out unsigned"));
+            setStatus(tr("Signing cancelled - the bulk send goes out unsigned"));
         });
     };
     (*step)(0);
@@ -2936,7 +2939,7 @@ void MailClient::cancelBulk()
     const int dropped = m_store.dropOutboxBatch(m_bulkAccount, m_bulkBatch);
     qCInfo(logJournal) << "outbox: bulk batch" << m_bulkBatch << "cancelled," << dropped
                        << "message(s) dropped";
-    setStatus(tr("Bulk send cancelled — %n message(s) not sent", nullptr, dropped));
+    setStatus(tr("Bulk send cancelled - %n message(s) not sent", nullptr, dropped));
     refreshOutboxCount();
     refreshBulkProgress();
     // The leg finds nothing left and closes itself — unless a row is on the
@@ -2951,12 +2954,46 @@ void MailClient::saveDraft(const QString &to, const QString &cc, const QString &
                            const QString &appendQuote, bool appendStrip,
                            const QString &inReplyTo, const QString &references)
 {
+    // Never signed: a signature over a half-written message would be a
+    // statement the user has not made.
+    Q_UNUSED(sign)
+    storeDraft(to, cc, bcc, subject, html, attachments, replacesUid, encrypt, appendQuote,
+               appendStrip, inReplyTo, references, QString());
+}
+
+void MailClient::stashDraft(const QString &to, const QString &cc, const QString &bcc,
+                            const QString &subject, const QString &html,
+                            const QList<QUrl> &attachments, qint64 replacesUid,
+                            const QString &appendQuote, bool appendStrip,
+                            const QString &inReplyTo, const QString &references,
+                            const QString &journalId)
+{
+    // Never encrypting: the composer does not stash a message set to be
+    // encrypted, whose draft would have to go through the key checks and
+    // their dialogs.
+    storeDraft(to, cc, bcc, subject, html, attachments, replacesUid, false, appendQuote,
+               appendStrip, inReplyTo, references,
+               journalId.isEmpty() ? QStringLiteral("-") : journalId);
+}
+
+void MailClient::storeDraft(const QString &to, const QString &cc, const QString &bcc,
+                            const QString &subject, const QString &html,
+                            const QList<QUrl> &attachments, qint64 replacesUid, bool encrypt,
+                            const QString &appendQuote, bool appendStrip,
+                            const QString &inReplyTo, const QString &references,
+                            const QString &stashJournalId)
+{
+    const bool stash = !stashJournalId.isEmpty();
+    // A stash that cannot happen is not an error the user asked about: its
+    // journal entry stays, and is offered back on the next start.
     if (!connected()) {
-        Q_EMIT sendFailed(tr("Cannot save a draft while offline."));
+        if (!stash)
+            Q_EMIT sendFailed(tr("Cannot save a draft while offline."));
         return;
     }
     if (m_draftsFolder.isEmpty()) {
-        Q_EMIT sendFailed(tr("No Drafts folder found on the server."));
+        if (!stash)
+            Q_EMIT sendFailed(tr("No Drafts folder found on the server."));
         return;
     }
     // Bcc is a header here rather than an envelope field — a draft is not
@@ -2976,28 +3013,36 @@ void MailClient::saveDraft(const QString &to, const QString &cc, const QString &
     // left in the clear there defeats the point of encrypting the message it
     // becomes (doc/openpgp.md §6). Only the sender's key — the recipients are
     // still being decided, and one of them may not even be a recipient yet.
-    // Never signed: a signature over a half-written message would be a
-    // statement the user has not made.
     const QString ownKey = accountPgpKey();
     const bool encryptDraft = encrypt && !ownKey.isEmpty();
-    Q_UNUSED(sign)
     applyOutgoingCrypto(
         msg, {ownAddress()}, false, encryptDraft,
-        [this, replacesUid](const QByteArray &wire) {
-    setBusy(true);
+        [this, replacesUid, stash, stashJournalId](const QByteArray &wire) {
+    // A stash is background work: the busy indicator would say the app is
+    // doing something the user asked for.
+    if (!stash)
+        setBusy(true);
     // "draft" is what makes other clients treat it as editable rather than as
     // received mail; "seen" keeps it from showing up as unread.
     m_backend->storeMessage(m_draftsFolder, wire,
                             {QStringLiteral("draft"), QStringLiteral("seen")},
-                            [this, replacesUid](MailBackend::Error error, const QString &,
-                                                const QString &message) {
-        setBusy(false);
+                            [this, replacesUid, stash, stashJournalId](
+                                MailBackend::Error error, const QString &,
+                                const QString &message) {
+        if (!stash)
+            setBusy(false);
         if (error != MailBackend::Error::None) {
-            Q_EMIT sendFailed(tr("Saving the draft failed: %1").arg(message));
+            if (stash)
+                setStatus(tr("Keeping the unsent message in Drafts failed: %1").arg(message));
+            else
+                Q_EMIT sendFailed(tr("Saving the draft failed: %1").arg(message));
             return;
         }
         setStatus(tr("Draft saved to %1").arg(m_draftsFolder));
-        Q_EMIT draftSaved(); // the compose window closes on this
+        if (stash)
+            m_composeJournal.remove(stashJournalId); // the server has it now
+        else
+            Q_EMIT draftSaved(); // the compose window closes on this
         // IMAP cannot replace a message in place, so re-saving is append-new
         // then delete-old. Both steps happen here, in that order, and the list
         // is refreshed once at the end — refreshing in between showed the old
@@ -3012,6 +3057,30 @@ void MailClient::saveDraft(const QString &to, const QString &cc, const QString &
         });
 }
 
+QString MailClient::newComposeJournalId() const
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+void MailClient::journalCompose(const QString &id, const QVariantMap &entry)
+{
+    QVariantMap stored = entry;
+    stored.insert(QStringLiteral("account"), m_acct.accountKey());
+    m_composeJournal.write(id, stored);
+}
+
+void MailClient::dropComposeJournal(const QString &id)
+{
+    m_composeJournal.remove(id);
+}
+
+QVariantList MailClient::composeJournal()
+{
+    // A write may still be queued; what is on disk is what gets offered.
+    m_composeJournal.waitForDone();
+    return m_composeJournal.entries(m_acct.accountKey());
+}
+
 void MailClient::appendToSentFolder(const QByteArray &rawMessage,
                                     const std::function<void()> &done)
 {
@@ -3020,13 +3089,13 @@ void MailClient::appendToSentFolder(const QByteArray &rawMessage,
     // there: a crash before that leaves a row marked "may already have been
     // sent" for the user, never a message sent and forgotten.
     if (!connected()) {
-        setStatus(tr("Sent — not copied to the Sent folder (IMAP offline)"));
+        setStatus(tr("Sent - not copied to the Sent folder (IMAP offline)"));
         if (done)
             done();
         return;
     }
     if (m_sentFolder.isEmpty()) {
-        setStatus(tr("Sent — no Sent folder found on the server to copy into"));
+        setStatus(tr("Sent - no Sent folder found on the server to copy into"));
         if (done)
             done();
         return;
@@ -3655,7 +3724,7 @@ QVariantMap MailClient::draftData()
         qCDebug(logTrace, "draftData: streaming %lld chars in %lld chunks",
                 static_cast<qint64>(body.size()), static_cast<qint64>(bodyChunks.size()));
         body.clear();
-        setStatus(tr("⏳ Large draft — its content loads progressively."));
+        setStatus(tr("⏳ Large draft - its content loads progressively."));
     }
 
     // A draft of a reply stays a reply across a save and a reopen.
@@ -3681,7 +3750,11 @@ void MailClient::discardDraft(qint64 uid)
 {
     if (uid <= 0 || m_draftsFolder.isEmpty() || !connected())
         return;
-    m_backend->deleteMessages(m_draftsFolder, {QString::number(uid)},
+    // The backend's own name for it where the cache has one (a JMAP Email
+    // id); an IMAP uid is its own name.
+    const QString remoteId = m_store.remoteIdFor(m_draftsFolder, uid);
+    m_backend->deleteMessages(m_draftsFolder,
+                              {remoteId.isEmpty() ? QString::number(uid) : remoteId},
                               [this, uid](MailBackend::Error error, const QString &) {
         if (error != MailBackend::Error::None)
             return;
@@ -3928,9 +4001,9 @@ QVariantMap MailClient::forwardRowsAsAttachmentData(const QVariantList &rows)
     if (skippedUncached > 0 || skippedEncrypted > 0) {
         QStringList why;
         if (skippedUncached > 0)
-            why << tr("%n not cached — open them first", nullptr, skippedUncached);
+            why << tr("%n not cached - open them first", nullptr, skippedUncached);
         if (skippedEncrypted > 0)
-            why << tr("%n encrypted — forward those one at a time", nullptr, skippedEncrypted);
+            why << tr("%n encrypted - forward those one at a time", nullptr, skippedEncrypted);
         Q_EMIT errorOccurred(tr("Attached %1 of %2: %3")
                                  .arg(attachments.size())
                                  .arg(rows.size())
@@ -3978,6 +4051,53 @@ QString MailClient::avatarSource(const QString &from) const
     // drawn from 80 device pixels. Gravatar serves any size for the same
     // request, so the doubling costs a few KB once per address per year.
     return QStringLiteral("image://gravatar/%1/%2").arg(avatarSize() * 2).arg(hash);
+}
+
+QList<QPair<QString, int>> MailClient::inboxUnreadByAccount() const
+{
+    QList<QPair<QString, int>> out;
+    const QStringList names = m_accounts.names();
+    for (int i = 0; i < names.size(); ++i) {
+        const QString key = m_accounts.storedKeyAt(i);
+        out.append({names.at(i),
+                    m_unreadByAccount.value(key).value(QStringLiteral("INBOX"), 0)});
+    }
+    return out;
+}
+
+void MailClient::noteUnreadChanged()
+{
+    int total = 0;
+    for (auto it = m_unreadByAccount.cbegin(); it != m_unreadByAccount.cend(); ++it)
+        total += it.value().value(QStringLiteral("INBOX"), 0);
+    if (total == m_inboxUnread)
+        return;
+    const int before = m_inboxUnread;
+    m_inboxUnread = total;
+    Q_EMIT inboxUnreadChanged();
+    // The first count after start is the backlog, not news.
+    if (before >= 0 && total > before)
+        Q_EMIT newInboxMail(total - before);
+}
+
+int MailClient::cachedAvatarCount() const
+{
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                   + QLatin1String("/avatars"));
+    return int(dir.entryList({QStringLiteral("*.png")}, QDir::Files).size());
+}
+
+int MailClient::clearAvatarCache()
+{
+    QDir dir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+             + QLatin1String("/avatars"));
+    if (!dir.exists())
+        return 0;
+    int removed = 0;
+    const QStringList files = dir.entryList(QDir::Files | QDir::Hidden);
+    for (const QString &f : files)
+        removed += dir.remove(f) ? 1 : 0;
+    return removed;
 }
 
 int MailClient::avatarSize() const
@@ -4122,7 +4242,7 @@ static void logSpamVerdict(const char *pass, const QString &folder, qint64 uid,
         sender += QStringLiteral(" (") + org + QLatin1Char(')');
     if (s.exempt) {
         qCInfo(logSpam).noquote()
-            << QStringLiteral("%1 %2 uid=%3 from=%4: exempt — %5")
+            << QStringLiteral("%1 %2 uid=%3 from=%4: exempt - %5")
                    .arg(QLatin1String(pass), folder.section(QChar(0x1f), -1),
                         QString::number(uid), sender, s.exemptReason);
         return;
@@ -4515,7 +4635,7 @@ void MailClient::setBusy(bool busy)
 // text, so distinct ones still accrue but repeats don't.
 static QString statusStem(const QString &s)
 {
-    const int dash = s.indexOf(QStringLiteral(" — "));
+    const int dash = s.indexOf(QStringLiteral(" - "));
     if (dash > 0)
         return s.left(dash).simplified();
     QString stem;
@@ -4904,7 +5024,7 @@ void MailClient::acquireToken(std::function<void(bool, const QString &)> done)
         } else if (!m_oauth->authorizationUrl().isEmpty()) {
             if (QClipboard *clipboard = QGuiApplication::clipboard())
                 clipboard->setText(m_oauth->authorizationUrl().toString(QUrl::FullyEncoded));
-            setStatus(tr("Sign-in link copied — open it in the browser signed in to %1")
+            setStatus(tr("Sign-in link copied - open it in the browser signed in to %1")
                           .arg(hint));
         }
     };
@@ -4932,7 +5052,7 @@ void MailClient::copyOAuthSignInLink()
     }
     // A silent refresh in flight ends on its own, one way or the other.
     if (m_tokenInFlight) {
-        setStatus(tr("Sign-in already in progress — try again in a moment"));
+        setStatus(tr("Sign-in already in progress - try again in a moment"));
         return;
     }
     m_signInLinkOnly = true;
@@ -5238,6 +5358,13 @@ void MailClient::applyFolderListing(const QList<MailBackend::FolderInfo> &listed
         folders.append(f);
     }
 
+    // Only what the server stated — the name guesses further on are not
+    // stored. Kept for readers that never open this account (the MCP server
+    // decides Junk/Trash for every account). An empty listing is a failed one,
+    // not a server that has no folders, and records nothing.
+    if (!listed.isEmpty())
+        AccountStore::setServerFolderRoles(accountKey(), m_trashFolder, m_junkFolder);
+
     // The roles above are what isJunkFolderKey() answers from, and this
     // listing is where they arrive — usually after a folder is already open.
     // Re-deciding here is what makes the cached answer right for an account
@@ -5521,7 +5648,7 @@ void MailClient::markAsNotSpam(const QVariantList &rows)
         ++cleared;
     }
     if (cleared > 0)
-        setStatus(tr("Not spam — sender added to your known contacts"));
+        setStatus(tr("Not spam - sender added to your known contacts"));
 }
 
 QString MailClient::rawBodyHash(const QByteArray &raw)
@@ -5746,7 +5873,7 @@ void MailClient::settleBackgroundSpamMove(const QString &account,
     // watching would be a second journal.
     if (error != MailBackend::Error::None) {
         qCInfo(logSpam) << "auto" << op.folder << "for" << account
-                        << ": move deferred to the account's next connect —" << message;
+                        << ": move deferred to the account's next connect -" << message;
         return;
     }
     // The same finish confirmJournalOp() gives the open account's moves: the
@@ -5880,7 +6007,7 @@ void MailClient::moveMessagesTo(const QVariantList &rows, const QString &targetF
     const QString where = folderLeaf(targetFolder);
     setStatus(rescuedSenders.isEmpty()
                   ? tr("%n moved to %1", "", count).arg(where)
-                  : tr("%n moved to %1 — sender added to your known contacts",
+                  : tr("%n moved to %1 - sender added to your known contacts",
                        "", count).arg(where));
 }
 
@@ -6284,7 +6411,7 @@ void MailClient::pollOtherAccounts()
             if (*advanced)
                 return; // finished in time; nothing to rescue
             qCWarning(logUnread) << "background poll:" << who
-                                 << "did not finish within its deadline — moving on";
+                                 << "did not finish within its deadline - moving on";
             advance();
         });
         pollAccount(account, advance);
@@ -6361,6 +6488,7 @@ void MailClient::pollAccount(const QVariantMap &account, const std::function<voi
                                   << describeCounts(counts);
                 m_unreadByAccount.insert(key, counts);
                 m_serverCountedAccounts.insert(key);
+                noteUnreadChanged();
                 reconcileSeenWithServer(key, folders, counts);
                 // Where the count and the cache disagree by anything other
                 // than zero, ask the server *which* mail it calls unread. A
@@ -6398,7 +6526,7 @@ void MailClient::pollAccount(const QVariantMap &account, const std::function<voi
                 [this, read, account, key, connectWith, done] {
             if (read->error() || read->textData().isEmpty()) {
                 qCWarning(logUnread) << "background poll:" << key
-                                     << "skipped — no stored sign-in to renew";
+                                     << "skipped - no stored sign-in to renew";
                 done();
                 return;
             }
@@ -6421,7 +6549,7 @@ void MailClient::pollAccount(const QVariantMap &account, const std::function<voi
                 connect(oauth, &OAuthHelper::failed, this,
                         [oauth, key, done](const QString &message) {
                     qCWarning(logUnread) << "background poll:" << key
-                                         << "skipped — sign-in renewal failed:" << message;
+                                         << "skipped - sign-in renewal failed:" << message;
                     oauth->deleteLater();
                     done();
                 });
@@ -6439,7 +6567,7 @@ void MailClient::pollAccount(const QVariantMap &account, const std::function<voi
     connect(read, &QKeychain::Job::finished, this, [read, key, connectWith, done] {
         if (read->error()) {
             qCWarning(logUnread) << "background poll:" << key
-                                 << "skipped — the wallet gave no password:"
+                                 << "skipped - the wallet gave no password:"
                                  << read->errorString();
             done();
             return;
@@ -6544,7 +6672,7 @@ void MailClient::syncBackgroundFolders(MailBackend *backend, const QString &key,
             if (!next)
                 return; // the pass itself is gone; nothing to advance
             qCWarning(logUnread) << "background sync:" << *current
-                                 << "never answered the open — skipping it";
+                                 << "never answered the open - skipping it";
             (*next)();
         });
     };
@@ -6583,7 +6711,7 @@ void MailClient::syncBackgroundFolders(MailBackend *backend, const QString &key,
             if (!next)
                 return;
             qCWarning(logUnread) << "background sync:" << folder
-                                 << "fetch never completed — skipping it";
+                                 << "fetch never completed - skipping it";
             (*next)();
         });
         const qint64 maxUid = m_store.maxCachedUidIn(key, folder);
@@ -6816,6 +6944,7 @@ void MailClient::refreshAccountUnreadCounts()
         }
         m_unreadByAccount.insert(key, counts);
         m_serverCountedAccounts.insert(key);
+        noteUnreadChanged();
         reconcileSeenWithServer(key, folders, counts);
         if (key == accountKey())
             m_folderModel.setUnreadCounts(counts);
@@ -6914,7 +7043,7 @@ void MailClient::verifyUnreadIds(const QString &folder, const QStringList &ids, 
                 // another reader in the same moment; a second question a few
                 // seconds later, about just these, cannot be explained that way.
                 qCInfo(logUnread) << "verify" << folder << ":" << missing.size() << "of"
-                                  << asked << "unanswered — asking once more before"
+                                  << asked << "unanswered - asking once more before"
                                   << "calling them gone";
                 QTimer::singleShot(4000, this, [this, folder, missing, account = accountKey()] {
                     if (account == accountKey())
@@ -6922,7 +7051,7 @@ void MailClient::verifyUnreadIds(const QString &folder, const QStringList &ids, 
                 });
             } else if (!folderHasPendingOps(folder)) {
                 qCInfo(logUnread) << "verify" << folder << ":" << missing.size()
-                                  << "cached rows are no longer on the server — removed";
+                                  << "cached rows are no longer on the server - removed";
                 m_sync->applyMessagesVanished(folder, missing);
                 invalidateMissingBodies();
                 scheduleUnreadRecount();
@@ -6996,7 +7125,7 @@ void MailClient::reconcileUnseenIn(MailBackend *backend, const QString &key,
         // Debug: this fires once per folder per pass, and is only interesting
         // beside an answer that changed something.
         qCDebug(logUnread) << "reconcile" << key << folder << ": cache says" << local
-                           << "— asking the server which mail it calls unread";
+                           << "- asking the server which mail it calls unread";
         backend->fetchUnseenIds(folder, [this, key, folder, local](
                                             MailBackend::Error error, const QStringList &ids,
                                             const QString &message) {
@@ -7132,10 +7261,10 @@ void MailClient::openFolder(const QString &mailBox)
     if (!connected()) {
         // Not cached.size(): that is one page (max 1000 rows), not the folder.
         // A local archive is not "offline" — the cache is the whole account.
-        setStatus(m_acct.local ? tr("%1 — %2 messages")
+        setStatus(m_acct.local ? tr("%1 - %2 messages")
                                 .arg(mailBox)
                                 .arg(m_store.cachedHeaderCount(mailBox))
-                          : tr("%1 — offline, %2 cached")
+                          : tr("%1 - offline, %2 cached")
                                 .arg(mailBox)
                                 .arg(m_store.cachedHeaderCount(mailBox)));
         return;
@@ -7896,7 +8025,7 @@ QString MailClient::reactBlockedReasonFor(const KMime::Message *msg, const QStri
     if (!msg)
         return tr("No message is open.");
     if (m_acct.local)
-        return tr("This is a local archive — there is nobody to send a reaction to.");
+        return tr("This is a local archive - there is nobody to send a reaction to.");
     if (isJunkFolderKey(folder))
         return tr("Reactions are not sent to mail in the spam folder.");
     if (!m_draftsFolder.isEmpty() && folder == m_draftsFolder)
@@ -7905,7 +8034,7 @@ QString MailClient::reactBlockedReasonFor(const KMime::Message *msg, const QStri
     if (!mid || mid->isEmpty())
         return tr("This message has no Message-ID, so a reaction could not be tied to it.");
     if (isReaction)
-        return tr("This is itself a reaction — react to the message it answers.");
+        return tr("This is itself a reaction - react to the message it answers.");
     // Gmail's own limits, applied by the sender so the reaction is not sent
     // only to be shown as a stray one-emoji mail at the other end.
     if (msg->hasHeader("List-Id") || msg->hasHeader("List-Unsubscribe"))
@@ -7926,7 +8055,7 @@ QString MailClient::reactBlockedReasonFor(const KMime::Message *msg, const QStri
             direct.append(SpamHeuristics::normalizeAddress(QString::fromLatin1(mb.address())));
     }
     if (direct.size() > 20)
-        return tr("This message has more than 20 recipients — too many for a reaction.");
+        return tr("This message has more than 20 recipients - too many for a reaction.");
     const QStringList own = ownAddresses();
     bool addressed = false;
     for (const QString &a : std::as_const(direct))
@@ -8139,7 +8268,7 @@ void MailClient::sendReactionFor(MessageContext *ctx, const QString &emojiIn)
         setStatus(tr("Reacted with %1").arg(emoji));
         drainOutbox();
     } else {
-        setStatus(tr("Reaction queued — will be sent when the connection is back"));
+        setStatus(tr("Reaction queued - will be sent when the connection is back"));
         armOutboxTimer();
     }
 }
@@ -8741,8 +8870,8 @@ void MailClient::refreshBulkProgress()
                            << "sent," << m_bulkFailed << "failed";
         if (p.total > 0) {
             setStatus(m_bulkFailed == 0
-                          ? tr("Bulk send finished — %n message(s) sent", nullptr, m_bulkDone)
-                          : tr("Bulk send finished — %1 sent, %2 failed (see the Outbox)")
+                          ? tr("Bulk send finished - %n message(s) sent", nullptr, m_bulkDone)
+                          : tr("Bulk send finished - %1 sent, %2 failed (see the Outbox)")
                                 .arg(m_bulkDone)
                                 .arg(m_bulkFailed));
         }
@@ -8960,7 +9089,7 @@ void MailClient::endBulkLeg(const QString &reason)
         // a silent resend.
         m_store.recordOutboxFailure(
             m_bulkLeg->inFlight,
-            tr("Interrupted while sending — it may already have been sent"), 0, true);
+            tr("Interrupted while sending - it may already have been sent"), 0, true);
     }
     MailBackend *backend = m_bulkLeg->backend;
     m_bulkLeg.reset();
@@ -8985,7 +9114,7 @@ void MailClient::endBulkLeg(const QString &reason)
     ++m_bulkLegRetries;
     qCInfo(logJournal) << "outbox: bulk leg closed:" << reason << "— batch" << m_bulkBatch
                        << "reopens in" << wait << "s";
-    setStatus(tr("Bulk send: %1 — reconnecting in %2 s").arg(reason).arg(wait));
+    setStatus(tr("Bulk send: %1 - reconnecting in %2 s").arg(reason).arg(wait));
     QTimer::singleShot(wait * 1000, this, [this] { resumeBulkBatch(); });
 }
 
@@ -9150,7 +9279,7 @@ QVariantMap MailClient::undoLastSend()
         }
     }
     m_store.recordOutboxFailure(
-        id, tr("Send undone — use Retry now to send it after all"), 0, true);
+        id, tr("Send undone - use Retry now to send it after all"), 0, true);
     refreshOutboxCount();
     return {{QStringLiteral("mode"), QStringLiteral("kept")}};
 }
@@ -9688,7 +9817,7 @@ void MailClient::fetchMessage(int row)
             if (!rowMsgid.isEmpty()
                 && QString::fromLatin1(mid->identifier()) != rowMsgid) {
                 qWarning() << "mailove: cached body under" << m_selectedFolder << uid
-                           << "belongs to a different message — dropped, refetching";
+                           << "belongs to a different message - dropped, refetching";
                 m_store.removeBodyOnly(m_selectedFolder, uid);
                 msg.reset();
             }
@@ -9749,7 +9878,7 @@ void MailClient::fetchMessage(int row)
     if (!connected()) {
         m_detachPending = false;
         m_reading->clear();
-        setStatus(tr("Not cached — connect to load"));
+        setStatus(tr("Not cached - connect to load"));
         return;
     }
 
@@ -9894,7 +10023,7 @@ void MailClient::requestMessageBody(int row, qint64 uid, const QString &remoteId
                 presentMessage(fallback);
                 m_presentingFromCache = false;
                 m_verifier->setPresentingFromCache(false);
-                setStatus(tr("Offline copy — some attachments unavailable"));
+                setStatus(tr("Offline copy - some attachments unavailable"));
                 return;
             }
             // Same as the bail-outs in fetchMessage(): the request is over and
@@ -10064,7 +10193,10 @@ void MailClient::setRemoteContentAllowed(bool allow)
 
 void MailClient::rememberRemoteContent(const QString &senderAddress, bool allow)
 {
-    // User toggle: remember the choice for this sender.
+    // User toggle: remember the choice for this sender, unless remembering is
+    // off (view/rememberRemoteContent) — then the toggle is for this view only.
+    if (!AdvancedConfig::b("view/rememberRemoteContent"))
+        return;
     qCDebug(logTrace) << "remote content toggle" << allow << "for sender" << senderAddress;
     m_store.setRemoteContentAllowedFor(senderAddress, allow);
 }
@@ -10208,7 +10340,10 @@ void MailClient::presentMessage(const std::shared_ptr<KMime::Message> &message)
     if (const auto *from = std::as_const(*msg).from(); from && !from->mailboxes().isEmpty())
         ctx->m_senderAddress =
             QString::fromLatin1(from->mailboxes().first().address()).toLower();
-    const bool remembered = m_store.remoteContentAllowedFor(ctx->m_senderAddress);
+    // view/rememberRemoteContent off: nothing remembered counts, so every
+    // message starts blocked (and the toggle stores nothing, see below).
+    const bool remembered = AdvancedConfig::b("view/rememberRemoteContent")
+        && m_store.remoteContentAllowedFor(ctx->m_senderAddress);
     qCDebug(logTrace) << "presenting message from" << ctx->m_senderAddress
                       << "remembered remote-content" << remembered;
     // Junk gets hostile-content handling: no remembered remote-content

@@ -414,7 +414,7 @@ void ImapBackend::connectAccount(const Credentials &credentials)
         setConnected(false);
         Q_EMIT errorOccurred(
             Error::Connection,
-            tr("Could not establish a secure connection to %1:%2 — wrong host/port, "
+            tr("Could not establish a secure connection to %1:%2 - wrong host/port, "
                "or the server's TLS certificate was rejected.")
                 .arg(host)
                 .arg(port));

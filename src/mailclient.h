@@ -21,6 +21,7 @@
 #include <memory>
 
 #include "accountstore.h"
+#include "composejournal.h"
 #include "dkimverifier.h"
 #include "foldermodel.h"
 #include "mailbackend.h"
@@ -117,6 +118,8 @@ class MailClient : public QObject
     /// Attachments of the last fetched message: [{name, sizeText}, …]
     Q_PROPERTY(QVariantList attachments READ attachments NOTIFY attachmentsChanged)
     /// Per-message opt-in for remote images/CSS/fonts; resets on every message.
+    /// Unread mail in INBOX across all accounts, as the folder pills count it.
+    Q_PROPERTY(int inboxUnread READ inboxUnread NOTIFY inboxUnreadChanged)
     Q_PROPERTY(bool remoteContentAllowed READ remoteContentAllowed
                    WRITE setRemoteContentAllowed NOTIFY remoteContentAllowedChanged)
     /// Instant plain-text stand-in shown while the HTML view renders.
@@ -411,6 +414,27 @@ public:
                                bool appendStrip = false,
                                const QString &inReplyTo = QString(),
                                const QString &references = QString());
+    /// Puts a message the composer is about to be reused over into Drafts,
+    /// quietly: the same APPEND as saveDraft(), but the composer stays open,
+    /// nothing is shown beyond the status line, and offline it does nothing.
+    /// Its journal entry \a journalId is dropped once the server has the
+    /// copy — until then the journal is what keeps it.
+    Q_INVOKABLE void stashDraft(const QString &to, const QString &cc, const QString &bcc,
+                                const QString &subject, const QString &html,
+                                const QList<QUrl> &attachments, qint64 replacesUid,
+                                const QString &appendQuote, bool appendStrip,
+                                const QString &inReplyTo, const QString &references,
+                                const QString &journalId);
+
+    /// The compose journal (see ComposeJournal): a fresh id for a composer
+    /// session, a write of its current state (\a entry as the composer builds
+    /// it; the account is added here), the entry's removal, and what is left
+    /// over for the current account — the unsent messages of a session that
+    /// ended without closing its composer.
+    Q_INVOKABLE QString newComposeJournalId() const;
+    Q_INVOKABLE void journalCompose(const QString &id, const QVariantMap &entry);
+    Q_INVOKABLE void dropComposeJournal(const QString &id);
+    Q_INVOKABLE QVariantList composeJournal();
     /// Whether a Drafts folder is known, so the UI can hide the action when
     /// there is nowhere to put one.
     Q_PROPERTY(bool hasDraftsFolder READ hasDraftsFolder NOTIFY draftsFolderChanged)
@@ -511,6 +535,17 @@ public:
     /// Gravatar keys pictures by. Off by default: the request itself tells
     /// gravatar.com this reader saw that address.
     Q_INVOKABLE QString avatarSource(const QString &from) const;
+    /// Deletes every fetched sender picture (and remembered misses), so the
+    /// next look asks gravatar.com afresh. Returns how many files went.
+    Q_INVOKABLE int clearAvatarCache();
+    /// How many sender pictures are cached (remembered misses not counted):
+    /// what "Clear cached pictures" would remove, so it can be disabled at 0.
+    Q_INVOKABLE int cachedAvatarCount() const;
+    int inboxUnread() const { return qMax(0, m_inboxUnread); }
+    /// INBOX unread per account, in account-list order: (name as the
+    /// account list shows it, count). For the tray icon's tooltip.
+    QList<QPair<QString, int>> inboxUnreadByAccount() const;
+    Q_INVOKABLE void requestRaise() { Q_EMIT raiseRequested(); }
     /// Pixel size avatarSource() asks for, for the QML that lays it out.
     Q_INVOKABLE int avatarSize() const;
     /// The authentication methods spam/trust* currently believes, lowercased
@@ -697,6 +732,11 @@ Q_SIGNALS:
     /// queueExternalMailto() has links waiting: QML opens the composer and
     /// brings the window forward.
     void externalMailtoQueued();
+    void inboxUnreadChanged();
+    /// The inbox total rose by \a count: new mail arrived (tray notification).
+    void newInboxMail(int count);
+    /// Bring the main window to the front (tray, a second launch).
+    void raiseRequested();
     void reclaimingChanged();
     void indexRebuildChanged();
     void migrationChanged();
@@ -1230,6 +1270,14 @@ private:
     void startServerSearch(const QString &query, bool headersOnly, quint64 seq);
     void appendToSentFolder(const QByteArray &rawMessage,
                             const std::function<void()> &done = {});
+    /// The APPEND behind saveDraft() and stashDraft(); a non-empty
+    /// \a stashJournalId makes it the quiet stash.
+    void storeDraft(const QString &to, const QString &cc, const QString &bcc,
+                    const QString &subject, const QString &html,
+                    const QList<QUrl> &attachments, qint64 replacesUid, bool encrypt,
+                    const QString &appendQuote, bool appendStrip,
+                    const QString &inReplyTo, const QString &references,
+                    const QString &stashJournalId);
     /// Builds the MIME message shared by sendMail() and saveDraft().
     /// \a strict rejects malformed or missing recipients (sending); otherwise
     /// unparseable addresses are kept verbatim so a half-typed draft survives.
@@ -1556,6 +1604,7 @@ private:
     QString m_pendingFolder; ///< folder to reopen after (re)connect
     QString m_sentFolder;    ///< where sent mail gets APPENDed
     QString m_draftsFolder;  ///< where "Save as draft" APPENDs
+    ComposeJournal m_composeJournal; ///< the composer's local crash net
     int m_reactionRevision = 0;
     /// The reaction mails of one folder (uid -> emoji), loaded on first ask.
     QString m_reactionMailFolder;
@@ -1669,6 +1718,9 @@ private:
     int m_searchFound = 0;      ///< hits delivered by it so far
     bool m_quitAfterIndex = false; ///< close was attempted mid-rebuild
     QStringList m_externalMailto; ///< see queueExternalMailto()
+    int m_inboxUnread = -1;       ///< -1 until the first count (no notification for it)
+    /// Recomputes inboxUnread after any change to m_unreadByAccount.
+    void noteUnreadChanged();
     QTimer m_pollTimer;      ///< IDLE-less fallback refresh of the open folder
     int m_refreshMinutes = 5;
     int m_spamRetentionDays = 30; ///< 0 = keep spam forever

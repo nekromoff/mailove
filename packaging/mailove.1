@@ -4,6 +4,8 @@ mailove \- lightweight IMAP mail client for the KDE desktop
 .SH SYNOPSIS
 .B mailove
 .RI [ mailto\-URL ]
+.br
+.B mailove \-\-mcp\-stdio
 .SH DESCRIPTION
 .B Mailove
 is an IMAP mail client focused on speed and safe message viewing. It caches
@@ -15,8 +17,23 @@ Accounts are configured from the application's account sheet. Passwords and
 OAuth tokens are stored in the system keyring (KWallet or any Secret Service
 provider) via qtkeychain, never on disk in plain text.
 .SH OPTIONS
-.B Mailove
-takes no options. A single optional
+.TP
+.B \-\-mcp\-stdio
+Connects an MCP (Model Context Protocol) client, such as a coding agent, to the
+read\-only MCP server of the Mailove that is already running. Standard input
+and output carry the protocol; nothing else is started. The server must be
+turned on in Settings \(-> AI clients
+.RI ( "[mcp] enabled = true" ).
+The bridge talks to a Unix socket in
+.IR $XDG_RUNTIME_DIR/mailove/
+and refuses one that is not owned by the current user. Exits 1 with a message
+on standard error when Mailove is not reachable. Register it in the client as
+a stdio server with command
+.B mailove
+and argument
+.BR \-\-mcp\-stdio .
+.PP
+Otherwise a single optional
 .I mailto:
 URL may be passed to open the composer pre\-addressed; the package registers
 .B mailove
@@ -35,6 +52,12 @@ Account configuration.
 .TP
 .I ~/.local/share/mailove/mailove/
 SQLite message, folder and attachment cache.
+.TP
+.I $XDG_RUNTIME_DIR/mailove/mcp.sock
+The MCP server's Unix socket, present only while it runs.
+.TP
+.I $XDG_RUNTIME_DIR/mailove/mcp.json
+How to connect to the MCP server (mode 0600), present only while it runs.
 .SH BUGS
 Report bugs at <https://github.com/nekromoff/mailove/issues>.
 .SH AUTHOR

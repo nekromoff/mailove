@@ -81,7 +81,10 @@ wrong for your distro.
 ## Prerequisites
 
 - Full build toolchain and Mailove's build deps: Qt6 (Core, Gui, Network, Qml,
-  Quick, QuickControls2, Sql, **WebEngineQuick**), KPim6 IMAP/Mime/SMTP, qtkeychain.
+  Quick, QuickControls2, Sql, **WebEngineQuick**), KPim6 IMAP/Mime/SMTP, qtkeychain,
+  KF6ColorScheme (whole-app dark mode; without it only message content goes dark).
+  The Breeze color schemes (`BreezeDark.colors`, from the Breeze style package)
+  must be installed on the build host; the script bundles them.
 - **Internet on first run** — the script downloads `linuxdeploy`,
   `linuxdeploy-plugin-qt` and `appimagetool` into `./tools` (cached afterwards).
 - **FUSE** to *run* the produced AppImage (not needed to build it).

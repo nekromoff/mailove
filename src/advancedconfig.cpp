@@ -34,7 +34,7 @@ AdvancedConfig::SecretSink gSecretSink;
 
 /// Bumped whenever a key is added, removed or its default changes, so a
 /// template seeded by an older build can be spotted and offered a refresh.
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
 
 /// One [group] in the file, with the heading the Settings page shows above it.
 ///
@@ -54,20 +54,22 @@ struct GroupDoc {
 /// beside the editor are all read in the same order, so a key seen in one is
 /// found in the others without scanning.
 const GroupDoc kGroups[] = {
+    {"app", "Application",
+     "How Mailove starts: one window for every launch, or a new Mailove each time."},
     {"attachments", "Attachments",
      "Where attachments are kept and how hard they are squeezed: the size at which "
      "a file moves out of the database into its own file, and what compression pays."},
     {"avatars", "Sender pictures",
-     "Whether gravatar.com is asked what a sender looks like. Off by default, "
-     "because asking tells gravatar.com that you have this message."},
+     "Whether gravatar.com is asked what a sender looks like. Asking tells "
+     "gravatar.com that you have this message."},
     {"compose", "Composing",
-     "Limits on what a message being written may carry — pasted images, and the "
+     "Limits on what a message being written may carry - pasted images, and the "
      "remote pictures fetched once you allow them."},
     {"db", "Database",
      "How the local cache database behaves when something else is writing to it."},
     {"demo", "Demo mode",
      "For screenshots: every account, folder, sender, subject, date and message body on "
-     "screen is shown as made-up words instead. Display only — what is stored, synced "
+     "screen is shown as made-up words instead. Display only - what is stored, synced "
      "and sent is never touched, and turning it off shows the real mail again."},
     {"dkim", "DKIM / DNS",
      "How long the DNS records used to verify a DKIM signature are remembered, "
@@ -78,22 +80,33 @@ const GroupDoc kGroups[] = {
     {"jmap", "JMAP",
      "Timeouts, size limits and push-stream behaviour for JMAP accounts. "
      "Nothing here is read for an IMAP account."},
+    {"mcp", "MCP server (AI clients)",
+     "A read-only Model Context Protocol server on 127.0.0.1, for local AI clients "
+     "(coding agents, assistants). Off means no port is opened at all. "
+     "By default it is a Unix socket only you can reach, bridged with mailove "
+     "--mcp-stdio; HTTP with a bearer token is an option. It can list, "
+     "search and read "
+     "cached mail in the accounts and folders allowed below, and nothing else: no "
+     "sending, no drafts, no flags, no moves, and the cache is opened read-only."},
     {"oauth", "OAuth 2 sign-in",
      "Endpoints and client credentials for signing in to Google and Microsoft. "
      "Your own app registration goes here; secrets move to the system wallet."},
     {"psl", "Public suffix list",
-     "The list that tells where one organization's domain ends — what makes "
+     "The list that tells where one organization's domain ends - what makes "
      "example.co.uk one name and not two. Turning it off keeps the built-in copy."},
     {"spam", "Spam scoring",
      "The numbers the spam scorer works to: what score marks a message, and how "
      "much history a sender needs before it is treated as familiar."},
     {"spamrules", "Spam rules",
-     "What each rule is worth when it fires — positive accuses, negative excuses, "
+     "What each rule is worth when it fires - positive accuses, negative excuses, "
      "0 turns the rule off. A change applies to mail scored from now on; messages "
      "already in the mailbox keep the verdict and the explanation they were given."},
     {"sync", "Sync pacing",
      "How fast mail is fetched and how the client backs off when a server says "
      "no. Raise the pauses for a provider that rate-limits."},
+    {"tray", "System tray",
+     "An icon in the system tray with the unread count, new-mail notifications, and "
+     "closing or minimizing to the tray."},
     {"update", "Update check",
      "Whether Mailove asks the project's release page if a newer version exists. "
      "One HEAD request, 30 seconds after launch and when Settings is opened, at "
@@ -134,7 +147,12 @@ const AdvancedConfig::Knob kSchema[] = {
     // tells gravatar.com that this address was seen by this reader, which is
     // not a request anyone should make on the reader's behalf without being
     // asked. Nothing is fetched, cached or shown until this is turned on.
-    {"avatars/enabled", Type::Bool, false, {}, {}, Reload::Restart,
+    // --- app ----------------------------------------------------------------
+    {"app/instances", Type::String, QStringLiteral("multiple"), {}, {}, Reload::Restart,
+     "single: launching Mailove again brings the open window to the front. "
+     "multiple: every launch starts its own Mailove."},
+
+    {"avatars/enabled", Type::Bool, false, {}, {}, Reload::Live,
      "Show sender pictures from gravatar.com. Off means no request is ever made."},
     {"avatars/cacheDays", Type::Int, 365, 1, 3650, Reload::Live,
      "How long a fetched picture is reused before it is asked for again."},
@@ -228,6 +246,39 @@ const AdvancedConfig::Knob kSchema[] = {
     {"jmap/pushMaxRetryMs", Type::Int, 300000, 1000, 3600000, Reload::Live,
      "Ceiling for the push reconnect wait."},
 
+    // --- mcp -----------------------------------------------------------------
+    // Live, all of them: a save starts, stops or moves the listener on the spot
+    // (McpController watches reloaded()), and the account/folder rules are read
+    // per request. Off stays the default — nothing is bound unless asked for.
+    {"mcp/enabled", Type::Bool, false, {}, {}, Reload::Live,
+     "Run the read-only MCP server while Mailove is open. Off means no port is opened."},
+    {"mcp/transport", Type::String, QStringLiteral("socket"), {}, {}, Reload::Live,
+     "socket: a Unix socket only you can reach, no port, no token; clients run "
+     "`mailove --mcp-stdio`. http: 127.0.0.1 with a bearer token, for clients "
+     "that cannot run a command. Only an explicit http opens a port."},
+    {"mcp/port", Type::Int, 0, 0, 65535, Reload::Live,
+     "HTTP only. Port on 127.0.0.1. 0 picks a random one the first time and keeps "
+     "it. Set a number to choose, or to move it."},
+    {"mcp/token", Type::Secret, QString(), {}, {}, Reload::Live,
+     "HTTP only. Access token clients must send as Authorization: Bearer. Made at random on "
+     "first enable and kept in the system wallet; the URL and token are written "
+     "to $XDG_RUNTIME_DIR/mailove/mcp.json while the server runs. Type new to "
+     "rotate it, or a value of 32+ characters to set your own."},
+    {"mcp/accounts", Type::String, QString(), {}, {}, Reload::Live,
+     "Accounts exposed, by address or login, separated by commas; * for all. "
+     "Empty exposes none except folders allowed below."},
+    {"mcp/folders", Type::String, QString(), {}, {}, Reload::Live,
+     "Per-folder overrides, separated by semicolons: +account:Folder allows, "
+     "-account:Folder hides; a trailing * matches sub-folders (-me@x.org:Private*). "
+     "The most specific rule wins, so a folder rule beats the account setting."},
+    {"mcp/includeJunkTrash", Type::Bool, false, {}, {}, Reload::Live,
+     "Expose Junk/Spam and Trash folders of allowed accounts. An explicit "
+     "+folder rule exposes one regardless."},
+    {"mcp/maxResults", Type::Int, 50, 1, 500, Reload::Live,
+     "Most messages one list or search call returns."},
+    {"mcp/maxBodyChars", Type::Int, 100000, 1000, 2000000, Reload::Live,
+     "Longest message text handed out; the rest is cut and marked as cut."},
+
     // --- oauth ---------------------------------------------------------------
     {"oauth/googleClientId", Type::String, QString(), {}, {}, Reload::Live,
      "Your own Google client ID. Empty uses the one shipped with Mailove."},
@@ -286,7 +337,7 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spam/autoMove", Type::Bool, true, {}, {}, Reload::Live,
      "Move newly arrived mail that reaches the threshold into the Junk folder "
      "instead of only marking it, whether the header rules or the body rules get "
-     "it there. Applies to new arrivals only — mail already sitting in the inbox "
+     "it there. Applies to new arrivals only - mail already sitting in the inbox "
      "keeps the mark and stays put."},
     {"spam/familiarCount", Type::Int, 20, 1, 10000, Reload::Live,
      "Messages from a domain before it counts as familiar and is trusted more."},
@@ -321,7 +372,7 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spam/trustDmarc", Type::Bool, true, {}, {}, Reload::Live,
      "Count the server's DMARC verdicts. 0 ignores them both ways."},
     {"spam/trustSpf", Type::Bool, true, {}, {}, Reload::Live,
-     "Count the server's SPF verdicts. 0 ignores them both ways — useful when "
+     "Count the server's SPF verdicts. 0 ignores them both ways - useful when "
      "forwarding makes SPF fail on legitimate mail."},
 
     // --- spamrules --------------------------------------------------------------
@@ -341,7 +392,7 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spamrules/auth-fail", Type::Int, 35, -999, 999, Reload::Live,
      "Your receiving server reported an SPF, DKIM or DMARC failure."},
     {"spamrules/auth-pass", Type::Int, -8, -999, 999, Reload::Live,
-     "Authentication passed, but for a domain with no history here — worth little on its "
+     "Authentication passed, but for a domain with no history here - worth little on its "
      "own, since a spammer can publish SPF in an afternoon."},
     {"spamrules/auth-pass-familiar", Type::Int, -25, -999, 999, Reload::Live,
      "Authentication passed for a domain you have heard from for a long time."},
@@ -374,7 +425,7 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spamrules/freemail-reply-to", Type::Int, 20, -999, 999, Reload::Live,
      "Presents as a company but replies would go to a personal mailbox."},
     {"spamrules/from-domain-confusable", Type::Int, 30, -999, 999, Reload::Live,
-     "The sender's domain mixes alphabets inside one name — a lookalike domain."},
+     "The sender's domain mixes alphabets inside one name - a lookalike domain."},
     {"spamrules/from-ip-literal", Type::Int, 25, -999, 999, Reload::Live,
      "The sender's address is a bare IP address instead of a domain name."},
     {"spamrules/gibberish-sender", Type::Int, 15, -999, 999, Reload::Live,
@@ -382,11 +433,11 @@ const AdvancedConfig::Knob kSchema[] = {
      "number, or a run of consonants no language produces. Only for strangers writing "
      "directly; too low to mark anything by itself."},
     {"spamrules/hacked-php-url", Type::Int, 15, -999, 999, Reload::Live,
-     "A link calls a PHP script with several long random codes — the shape of mail sent "
+     "A link calls a PHP script with several long random codes - the shape of mail sent "
      "through a hacked website. Capped with the other link rules."},
     {"spamrules/hacked-wordpress-link", Type::Int, 15, -999, 999, Reload::Live,
      "A link leads into a WordPress code directory (wp-includes, script files under "
-     "wp-content) — a hacked site's landing page. Media links are not matched."},
+     "wp-content) - a hacked site's landing page. Media links are not matched."},
     {"spamrules/html-attachment", Type::Int, 30, -999, 999, Reload::Live,
      "A web page sent as a file, which is how a fake sign-in form dodges link checks."},
     {"spamrules/html-password-form", Type::Int, 40, -999, 999, Reload::Live,
@@ -394,11 +445,11 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spamrules/image-only", Type::Int, 12, -999, 999, Reload::Live,
      "Nearly the whole message is one image, with no text a filter could read."},
     {"spamrules/junk-content-match", Type::Int, 60, -999, 999, Reload::Live,
-     "The plain-text body is identical to a message you moved to spam — the same "
+     "The plain-text body is identical to a message you moved to spam - the same "
      "campaign under a fresh envelope. Decisive, and above what an authentication pass "
      "takes back."},
     {"spamrules/junk-content-similar", Type::Int, 60, -999, 999, Reload::Live,
-     "Most of the message's sentences are word for word from mail you moved to spam — the "
+     "Most of the message's sentences are word for word from mail you moved to spam - the "
      "same template with the greeting or a line changed. Needs at least four long sentences "
      "and 60% of the message to match. Decisive, and above what an authentication pass "
      "takes back."},
@@ -421,7 +472,7 @@ const AdvancedConfig::Knob kSchema[] = {
      "anyone can type an address you have mailed."},
     {"spamrules/known-contact-spoofed", Type::Int, 60, -999, 999, Reload::Live,
      "Claims to be somebody you have written to, while failing authentication. Decisive "
-     "on its own — forging an address you correspond with is targeted."},
+     "on its own - forging an address you correspond with is targeted."},
     {"spamrules/own-address-forged", Type::Int, 100, -999, 999, Reload::Live,
      "Claims to be sent from one of your own addresses and fails authentication. Twice "
      "the threshold: nothing may argue a self-spoof down."},
@@ -432,7 +483,7 @@ const AdvancedConfig::Knob kSchema[] = {
      "your account\" extortion arrives with nothing."},
     {"spamrules/crypto-extortion", Type::Int, 50, -999, 999, Reload::Live,
      "A cryptocurrency wallet address in the body beside talk of recordings, malware "
-     "or your contacts — the webcam extortion scam. Decisive at the default threshold."},
+     "or your contacts - the webcam extortion scam. Decisive at the default threshold."},
     {"spamrules/crypto-wallet", Type::Int, 15, -999, 999, Reload::Live,
      "A cryptocurrency wallet address in the body with no extortion around it. Weak: "
      "exchanges quote wallet addresses routinely."},
@@ -477,7 +528,7 @@ const AdvancedConfig::Knob kSchema[] = {
     {"spamrules/text-html-divergence", Type::Int, 10, -999, 999, Reload::Live,
      "The plain-text copy is nearly empty while the formatted one is not."},
     {"spamrules/thread-reply", Type::Int, -30, -999, 999, Reload::Live,
-     "A reply to mail you wrote, or to somebody else's mail in your mailbox — which a "
+     "A reply to mail you wrote, or to somebody else's mail in your mailbox - which a "
      "stranger cannot fake, since it needs a Message-ID they never saw. A sender "
      "referencing only their own earlier mail does not count."},
     {"spamrules/unanswered-follow-up", Type::Int, 20, -999, 999, Reload::Live,
@@ -508,7 +559,7 @@ const AdvancedConfig::Knob kSchema[] = {
      "A link hides behind a URL shortener. Only read outside list mail, and can never "
      "mark alone."},
     {"spamrules/vulnerable-mailer", Type::Int, 12, -999, 999, Reload::Live,
-     "Sent with a PHPMailer version unmaintained and exploitable for years — a relic "
+     "Sent with a PHPMailer version unmaintained and exploitable for years - a relic "
      "server or a spam kit's fake header."},
     {"spamrules/zero-width-obfuscation", Type::Int, 25, -999, 999, Reload::Live,
      "Invisible characters hidden inside a word, which is only ever done to disguise it."},
@@ -541,6 +592,12 @@ const AdvancedConfig::Knob kSchema[] = {
      "Throttled attempts before the backfill pauses until the next connect."},
 
     // --- view ----------------------------------------------------------------
+    {"view/darkMode", Type::Bool, false, {}, {}, Reload::Live,
+     "Use the Breeze Dark color scheme for the whole app, message content included. "
+     "Off follows the system."},
+    {"view/rememberRemoteContent", Type::Bool, true, {}, {}, Reload::Live,
+     "Remote content loads automatically from senders you allowed it for at least once. "
+     "Off: every message starts blocked. Never for Junk or encrypted mail."},
     {"view/markReadSeconds", Type::Double, 0.1, 0.0, 86400.0, Reload::Live,
      "Seconds an open message stays unread before it is marked read; decimals "
      "fine. 0 leaves it unread until marked read by hand."},
@@ -548,6 +605,22 @@ const AdvancedConfig::Knob kSchema[] = {
      "HTML taken for the text preview before it is truncated."},
     {"view/maxTextBodyBytes", Type::Int, 1048576, 4096, 67108864, Reload::Live,
      "Largest plain-text body rendered whole."},
+
+    // --- tray ---------------------------------------------------------------
+    {"tray/enabled", Type::Bool, false, {}, {}, Reload::Live,
+     "Show an icon in the system tray."},
+    {"tray/icon", Type::String, QString(), {}, {}, Reload::Live,
+     "Icon theme name or file path for the tray icon. Empty uses Mailove's own icon."},
+    {"tray/unreadCount", Type::Bool, true, {}, {}, Reload::Live,
+     "Show the unread count of all inboxes on the tray icon."},
+    {"tray/notifyNewMail", Type::Bool, true, {}, {}, Reload::Live,
+     "Notify when new mail arrives in an inbox."},
+    {"tray/closeToTray", Type::Bool, true, {}, {}, Reload::Live,
+     "Closing the window hides it to the tray instead of quitting."},
+    {"tray/minimizeToTray", Type::Bool, false, {}, {}, Reload::Live,
+     "Minimizing the window hides it to the tray."},
+    {"tray/startHidden", Type::Bool, false, {}, {}, Reload::Restart,
+     "Start with the window hidden in the tray (same as --start-in-tray)."},
 
     // --- update ---------------------------------------------------------------
     {"update/checkEnabled", Type::Bool, true, {}, {}, Reload::Live,
@@ -558,7 +631,7 @@ const AdvancedConfig::Knob kSchema[] = {
      QStringLiteral("https://github.com/nekromoff/mailove/releases/latest"), {}, {},
      Reload::Live,
      "Release endpoint the check sends HEAD to; the version is read from the "
-     "redirect it answers with. https only — anything else is refused."},
+     "redirect it answers with. https only - anything else is refused."},
     {"update/releaseUrl", Type::String,
      QStringLiteral("https://github.com/nekromoff/mailove/releases/tag/%1"), {}, {},
      Reload::Live,
@@ -884,7 +957,7 @@ AdvancedConfig::Parsed AdvancedConfig::parse(const QString &text)
         const QString key = group + u'/' + name;
         if (!knob(key)) {
             out.warnings.append({lineNo,
-                                 QStringLiteral("unknown key '%1' — ignored, the rest of the "
+                                 QStringLiteral("unknown key '%1' - ignored, the rest of the "
                                                 "file still applies")
                                      .arg(key)});
             continue;
@@ -1163,7 +1236,7 @@ QString AdvancedConfig::save(const QString &candidate)
         }
         m_text.clear();
         apply({});
-        qCDebug(logAdvanced, "advanced: save() emptied — %s removed", qUtf8Printable(path));
+        qCDebug(logAdvanced, "advanced: save() emptied - %s removed", qUtf8Printable(path));
         Q_EMIT textChanged();
         Q_EMIT reloaded();
         return {};
@@ -1242,6 +1315,36 @@ QString AdvancedConfig::withKey(const QString &text, const QString &key) const
     return lines.join(u'\n');
 }
 
+QString AdvancedConfig::setValue(const QString &key, const QVariant &value)
+{
+    const Knob *k = knob(key);
+    if (!k)
+        return QStringLiteral("unknown key %1").arg(key);
+    // Secret keys take the value as typed ("new" rotates); save() moves it to
+    // the wallet before anything is written.
+    const QString valueText = k->type == Type::Secret ? value.toString()
+                                                      : asText(value, k->type);
+    const QString group = groupOf(key);
+    const QString name = nameOf(key);
+    QStringList lines = withKey(text(), key).split(u'\n');
+    QString current;
+    for (QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(u'[') && trimmed.endsWith(u']')) {
+            current = trimmed.mid(1, trimmed.size() - 2).trimmed();
+            continue;
+        }
+        if (current != group || trimmed.startsWith(u'#') || trimmed.startsWith(u';'))
+            continue;
+        const qsizetype eq = trimmed.indexOf(u'=');
+        if (eq > 0 && trimmed.left(eq).trimmed() == name) {
+            line = QStringLiteral("%1 = %2").arg(name, valueText);
+            break;
+        }
+    }
+    return save(lines.join(u'\n'));
+}
+
 QVariantList AdvancedConfig::reference() const
 {
     QElapsedTimer elapsed;
@@ -1301,14 +1404,14 @@ QString AdvancedConfig::defaultTemplate() const
     out += QStringLiteral("#\n");
     out += QStringLiteral("# Every key below is commented out and shows its default. Uncomment\n"
                           "# a line to change it. Values outside the stated range are corrected\n"
-                          "# on save, and an unknown key is ignored with a warning — neither\n"
+                          "# on save, and an unknown key is ignored with a warning - neither\n"
                           "# stops the rest of the file from applying.\n");
     out += QStringLiteral("#\n");
     out += QStringLiteral("# Comments run to the end of a line only when the line starts with\n"
                           "# '#' or ';', so a '#' inside a URL stays part of the value.\n");
     out += QStringLiteral("#\n");
     out += QStringLiteral("# No secret is ever stored in this file. A key marked as kept in the\n"
-                          "# system wallet takes its value once — type it, save, and the line is\n"
+                          "# system wallet takes its value once - type it, save, and the line is\n"
                           "# rewritten to '%1' with the value in the wallet. Clear the line to\n"
                           "# forget it.\n")
                .arg(kWalletPlaceholder);

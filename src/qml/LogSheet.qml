@@ -180,7 +180,7 @@ Window {
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Math.round(Kirigami.Units.toolTipDelay / 2)
                 QQC2.ToolTip.text: "Anonymize all email addresses and your "
-                                   + "home directory path. Double check for "
+                                   + "home directory path. Double-check for "
                                    + "any private leftover data before you "
                                    + "send the logs."
             }
@@ -297,7 +297,7 @@ Window {
                 text: Diagnostics.lastError !== ""
                       ? Diagnostics.lastError
                       : Diagnostics.droppedLines + " lines were dropped before "
-                        + "they could be written — the file has a gap."
+                        + "they could be written - the file has a gap."
                 wrapMode: Text.Wrap
                 opacity: 0.8
                 font.pointSize: Kirigami.Theme.smallFont.pointSize

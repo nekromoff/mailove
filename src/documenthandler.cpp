@@ -1299,7 +1299,7 @@ bool DocumentHandler::insertImage(const QByteArray &data, const QString &suffix)
         return false;
     if (data.size() > kMaxPastedImage()) {
         Q_EMIT imagePasteFailed(
-            tr("That image is %1 MB — too large to put in a message. Attach it instead.")
+            tr("That image is %1 MB - too large to put in a message. Attach it instead.")
                 .arg(data.size() / (1024 * 1024)));
         return true;
     }

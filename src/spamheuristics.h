@@ -393,5 +393,8 @@ QString decodeHeaderWords(const QString &raw);
 /// answer first — and the cache-side users that have no server to ask (the
 /// junk_hash1 backfill walking every account's folders).
 bool folderNameLooksJunk(const QString &mailBox);
+/// The same for Trash/Deleted Items, localized likewise. Used where no server
+/// answer is available — the MCP server judging accounts that are not open.
+bool folderNameLooksTrash(const QString &mailBox);
 
 } // namespace SpamHeuristics

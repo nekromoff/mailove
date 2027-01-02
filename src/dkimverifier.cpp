@@ -383,7 +383,7 @@ bool DkimVerifier::prepare(const QByteArray &head, const QByteArray &body, const
     if (algorithm != "rsa-sha256" && algorithm != "ed25519-sha256") {
         out->status = DkimResult::Unsupported;
         // rsa-sha1 is the common case here, and RFC 8301 forbids it.
-        out->detail = QObject::tr("signed with %1, which is obsolete — SHA-1 signatures can be "
+        out->detail = QObject::tr("signed with %1, which is obsolete - SHA-1 signatures can be "
                                   "forged, so verifying one would not tell you anything")
                           .arg(QString::fromLatin1(algorithm));
         return false;
@@ -409,7 +409,7 @@ bool DkimVerifier::prepare(const QByteArray &head, const QByteArray &body, const
         QCryptographicHash::hash(canonBody, QCryptographicHash::Sha256).toBase64();
     if (bodyHash != stripWsp(tagValue(sig.tags, "bh"))) {
         out->status = DkimResult::BodyMismatch;
-        out->detail = QObject::tr("the message body changed after the sender signed it — "
+        out->detail = QObject::tr("the message body changed after the sender signed it - "
                                   "mailing lists and forwarders commonly do this");
         return false;
     }
@@ -698,7 +698,7 @@ ArcResult DkimVerifier::verifyArcChain(const QByteArray &head, const QByteArray 
             out.status = ArcResult::Fail;
             // The seal is over ARC headers only, so this is not our copy of the
             // body being off — something really did rewrite the chain.
-            out.detail = QObject::tr("the seal from hop %1 does not verify — the chain of "
+            out.detail = QObject::tr("the seal from hop %1 does not verify - the chain of "
                                      "custody has been altered")
                              .arg(i);
             return out;
@@ -727,7 +727,7 @@ ArcResult DkimVerifier::verifyArcChain(const QByteArray &head, const QByteArray 
             // confirm the body it vouches for against the copy we hold.
             out.status = ArcResult::SealsOnly;
             out.detail = QObject::tr("the chain of custody is intact, but the body does not "
-                                     "match what %1 signed — as with DKIM, our stored copy "
+                                     "match what %1 signed - as with DKIM, our stored copy "
                                      "is the more likely explanation")
                              .arg(out.sealer);
             return out;

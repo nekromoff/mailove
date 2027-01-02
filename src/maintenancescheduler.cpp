@@ -262,7 +262,7 @@ void MaintenanceScheduler::reclaimDiskSpace()
                            << "bytes on disk," << m_store.reclaimableBytes()
                            << "reclaimable";
     m_reclaimTimer.start();
-    Q_EMIT statusMessage(tr("Reclaiming disk space — this can take several minutes"));
+    Q_EMIT statusMessage(tr("Reclaiming disk space - this can take several minutes"));
     startVacuumWhenWritersIdle();
 }
 
@@ -382,7 +382,7 @@ void MaintenanceScheduler::startAttachmentMigration()
             // an inconvenience, one that loses its attachment is a bug.
             QString reason;
             if (!MimeUtils::verifyRoundTrip(stub, *parts, &reason)) {
-                qWarning() << "mailove: attachment migration skipped a message —" << reason;
+                qWarning() << "mailove: attachment migration skipped a message -" << reason;
                 parts->clear();
                 return raw;
             }
@@ -401,7 +401,7 @@ void MaintenanceScheduler::startAttachmentMigration()
                 QMetaObject::invokeMethod(this, [this, doneSoFar, savedSoFar] {
                     const QLocale loc;
                     Q_EMIT statusMessage(
-                        tr("Compacting attachments — %1 messages, %2 saved")
+                        tr("Compacting attachments - %1 messages, %2 saved")
                             .arg(doneSoFar)
                             .arg(loc.formattedDataSize(savedSoFar)));
                 }, Qt::QueuedConnection);
@@ -428,7 +428,7 @@ void MaintenanceScheduler::startAttachmentMigration()
             // The space is only handed back to the filesystem by a vacuum —
             // deleting from a SQLite table just marks pages reusable.
             Q_EMIT statusMessage(
-                tr("Attachments compacted — %1 freed inside the cache; "
+                tr("Attachments compacted - %1 freed inside the cache; "
                    "use Reclaim disk space in Settings")
                     .arg(loc.formattedDataSize(savedTotal)));
         }, Qt::QueuedConnection);
@@ -468,13 +468,13 @@ void MaintenanceScheduler::startAllMailPurge(const QString &scopedKey)
                 m_purgedRows = total;
                 if (total % 5000 < 100)
                     Q_EMIT statusMessage(
-                        tr("Clearing archive cache — %1 messages").arg(total));
+                        tr("Clearing archive cache - %1 messages").arg(total));
             }, Qt::QueuedConnection);
         });
         QMetaObject::invokeMethod(this, [this] {
             if (!m_purgeCancel.loadRelaxed() && m_purgedRows > 0)
                 Q_EMIT statusMessage(
-                    tr("Archive cache cleared — reclaim disk space in Settings"));
+                    tr("Archive cache cleared - reclaim disk space in Settings"));
             m_purgedRows = 0;
         }, Qt::QueuedConnection);
     });
@@ -924,7 +924,7 @@ void MaintenanceScheduler::startIndexRebuild()
                 if (percent == m_indexPercent)
                     return;
                 m_indexPercent = percent;
-                Q_EMIT statusMessage(tr("Rebuilding the search index — %1%").arg(percent));
+                Q_EMIT statusMessage(tr("Rebuilding the search index - %1%").arg(percent));
                 Q_EMIT indexRebuildChanged();
             }, Qt::QueuedConnection);
             // Yield the write lock between slices, exactly as the attachment
@@ -943,7 +943,7 @@ void MaintenanceScheduler::startIndexRebuild()
                 // The store's own connection still points at the table that was
                 // just swapped out; it reopens with the new one on next start.
                 Q_EMIT statusMessage(
-                    tr("Search index rebuilt — accents are ignored from the next start"));
+                    tr("Search index rebuilt - accents are ignored from the next start"));
             }
             Q_EMIT indexRebuildFinished();
         }, Qt::QueuedConnection);

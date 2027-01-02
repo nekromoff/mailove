@@ -88,7 +88,7 @@ Window {
             } else if (imported === 0 && unchanged === 0) {
                 keyManager.setStatus("No keys were found in that data.", true)
             } else if (imported === 0) {
-                keyManager.setStatus("Already in your keyring — nothing new to import.",
+                keyManager.setStatus("Already in your keyring - nothing new to import.",
                                      false)
             } else {
                 keyManager.setStatus(imported === 1 ? "1 key imported."
@@ -96,7 +96,7 @@ Window {
             }
         }
         function onSecretKeyImported(fingerprint) {
-            keyManager.setStatus("A private key was imported — it is now one of "
+            keyManager.setStatus("A private key was imported - it is now one of "
                                  + "your own identities in GnuPG's keyring.", false)
         }
         function onKeyGenerated(fingerprint, error) {
@@ -168,9 +168,9 @@ Window {
                 icon.name: "document-import"
                 text: "Import…"
                 onClicked: importDialog.open()
-                QQC2.ToolTip.text: "Import a key from a file — a correspondent's "
+                QQC2.ToolTip.text: "Import a key from a file - a correspondent's "
                                    + "public key, or one of your own private keys "
-                                   + "that is not in GnuPG's keyring yet"
+                                   + "that is not in GnuPG's keyring yet."
                 QQC2.ToolTip.visible: hovered
             }
             QQC2.Button {
@@ -184,7 +184,7 @@ Window {
                     generateKeyDialog.displayName = keyManager.ownerName
                     generateKeyDialog.open()
                 }
-                QQC2.ToolTip.text: "Generate a new OpenPGP key of your own"
+                QQC2.ToolTip.text: "Generate a new OpenPGP key of your own."
                 QQC2.ToolTip.visible: hovered
             }
             QQC2.Button {
@@ -218,8 +218,8 @@ Window {
                 text: "Look up"
                 enabled: lookupField.text.trim() !== "" && !Pgp.busy
                 onClicked: Pgp.lookupWkd(lookupField.text.trim())
-                QQC2.ToolTip.text: "Ask the address's own domain for a published "
-                                   + "key (Web Key Directory)"
+                QQC2.ToolTip.text: "Ask the recipient's own domain for a published "
+                                   + "key (Web Key Directory)."
                 QQC2.ToolTip.visible: hovered
             }
             QQC2.Button {
@@ -377,7 +377,7 @@ Window {
                                 exportDialog.fingerprint = keyDelegate.fingerprint
                                 exportDialog.open()
                             }
-                            QQC2.ToolTip.text: "Save this public key to a file"
+                            QQC2.ToolTip.text: "Save this public key to a file."
                             QQC2.ToolTip.visible: hovered
                         }
                         QQC2.ToolButton {
@@ -449,10 +449,10 @@ Window {
 
         function levelText(level) {
             switch (level) {
-            case 5: return "Ultimate — this is my own key"
-            case 4: return "Full — I have verified this key belongs to its owner"
-            case 3: return "Marginal — I partly trust this key"
-            case 2: return "Never — I do not trust this key"
+            case 5: return "Ultimate - this is my own key"
+            case 4: return "Full - I have verified this key belongs to its owner"
+            case 3: return "Marginal - I partly trust this key"
+            case 2: return "Never - I do not trust this key"
             default: return ""
             }
         }

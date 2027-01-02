@@ -48,10 +48,21 @@ Item {
 
     // Same panel treatment as the compose page: chrome-gray Window color set,
     // with the user's bgColor override winning.
+    // Inverted in dark mode (see Main.qml's panelColor).
+    readonly property bool darkMode: { Advanced.text; return Advanced.get("view/darkMode") === true }
+    /// In dark mode the custom background is shown as its direct opposite,
+    /// each of red, green and blue flipped (#fefefe becomes #010101). Computed
+    /// on the fly: the stored color never changes, so switching back to light
+    /// shows the original again.
+    function inverted(c) {
+        const q = Qt.color(c)
+        return Qt.rgba(1 - q.r, 1 - q.g, 1 - q.b, q.a)
+    }
     Rectangle {
         anchors.fill: parent
-        color: win.ui && win.ui.bgColor !== ""
-               ? win.ui.bgColor : messageViewer.Kirigami.Theme.backgroundColor
+        color: !win.ui || win.ui.bgColor === ""
+               ? messageViewer.Kirigami.Theme.backgroundColor
+               : (win.darkMode ? win.inverted(win.ui.bgColor) : win.ui.bgColor)
     }
 
     Shortcut {

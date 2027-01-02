@@ -1,3 +1,48 @@
+mailove (4.0.0) unstable; urgency=medium
+
+  * Read-only MCP server for local AI clients (any MCP client),
+    switched on in Settings > AI clients. Default transport
+    is a Unix socket only you can reach, bridged by
+    `mailove --mcp-stdio`; HTTP on 127.0.0.1 with a bearer token is
+    optional. Lists, searches and reads cached mail only, with the
+    cache opened read-only: no sending, drafts, flags or moves.
+    Exposed accounts and folders are set per account and per folder;
+    Junk and Trash stay hidden unless allowed. Set up in the new
+    Settings > AI clients page (status, connection, access, optional
+    ready-made client configurations) or per folder from its
+    right-click menu ("Visible to AI clients").
+  * Compose journal: the composer autosaves to local disk, so a crash
+    or killed session loses at most one interval. Unsent messages
+    from an ended session are offered back at start (Restore, Discard,
+    Later). Encrypted messages are never journalled.
+  * Sender pictures (Gravatar) can be switched on in Settings > Look
+    and feel, and apply at once, no restart. "Clear cached pictures"
+    empties the picture cache (disabled when it is empty).
+  * New advanced setting view/rememberRemoteContent (on by default):
+    remote content loads automatically from senders it was allowed
+    for once. Off, every message starts blocked and the toggle is not
+    remembered.
+  * Dark mode for the whole app (Breeze Dark), message content
+    included: Settings > Look and feel, or view/darkMode. A custom
+    background color is shown as its direct opposite while dark.
+  * System tray icon (advanced settings, [tray]): unread count of all
+    inboxes, new-mail notifications, close or minimize to the tray,
+    start hidden (tray/startHidden or --start-in-tray). The tooltip
+    lists unread mail per account, with the total last.
+  * app/instances: single brings the open window to the front when
+    Mailove is launched again; multiple (default) starts another.
+  * Quitting with unsaved work in the composer asks first (Discard,
+    Save as draft, Keep editing).
+  * Hints, tooltips and dialogs shortened and made consistent; plain
+    hyphens instead of em dashes throughout.
+  * HTML-to-text conversion can no longer load resources, so a hostile
+    message cannot make it read local files.
+  * Built against KIMAP/KSMTP 26.12 (libKPim6IMAP.so.6.9,
+    libKPim6SMTP.so.6.9). 3.9.1 fails to start once those are
+    installed.
+
+ -- dusoft <dusoft@staznosti.sk>  Fri, 01 Jan 2027 23:49:16 +0400
+
 mailove (3.9.1) unstable; urgency=medium
 
   * Confirming one delete or move no longer rolls back the other changes

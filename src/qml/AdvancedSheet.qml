@@ -320,7 +320,7 @@ import Mailove.Core
                         font.family: "monospace"
                         wrapMode: TextEdit.NoWrap
                         selectByMouse: true
-                        placeholderText: "Empty — every setting is at its default.\n"
+                        placeholderText: "Empty - every setting is at its default.\n"
                                          + "Use \u201cInsert all defaults\u201d to see them all, "
                                          + "commented out."
                         onTextChanged: {

@@ -366,7 +366,7 @@ QString SyncEngine::openFolderSyncStatus(const QString &folder)
     if (parts.isEmpty())
         return {};
     // "INBOX — 500 of 1200 headers · caching 42 bodies…"
-    return tr("%1 — %2").arg(folder, parts.join(QStringLiteral(" · ")));
+    return tr("%1 - %2").arg(folder, parts.join(QStringLiteral(" · ")));
 }
 
 
@@ -416,7 +416,7 @@ void SyncEngine::applySelectedFolderOpened(const QString &folder, qint64 message
 void SyncEngine::fetchNewerThanCache(qint64 maxCachedUid, int cachedCount)
 {
     const QString folder = m_selectedFolder;
-    Q_EMIT statusMessage(tr("%1 — checking").arg(folder));
+    Q_EMIT statusMessage(tr("%1 - checking").arg(folder));
     // Everything this answers is newer than the cache, so all of it is an
     // arrival — filtered and shown batch by batch as it lands.
     const quint64 stream = beginStream(folder);
@@ -475,7 +475,7 @@ void SyncEngine::fetchNewerThanCache(qint64 maxCachedUid, int cachedCount)
                 Q_EMIT statusMessage(openFolderSyncStatus(m_selectedFolder));
             } else {
                 // rowCount is page-limited; report the folder's real size.
-                Q_EMIT statusMessage(tr("%1 — %2 cached")
+                Q_EMIT statusMessage(tr("%1 - %2 cached")
                               .arg(m_selectedFolder)
                               .arg(m_folderMessageCount > 0 ? m_folderMessageCount
                                                             : m_messages.rowCount()));
@@ -500,7 +500,7 @@ void SyncEngine::backoffBackfill()
         // folder (both reset the attempt counter via resetBackfillBackoff).
         m_syncPaused = true;
         m_backfillTimer.stop();
-        Q_EMIT statusMessage(tr("%1 — sync paused (server busy)")
+        Q_EMIT statusMessage(tr("%1 - sync paused (server busy)")
                       .arg(m_selectedFolder.isEmpty() ? tr("Mail")
                                                        : m_selectedFolder));
         qWarning() << "mailove: backfill paused after" << backoffMaxAttempts()
@@ -528,7 +528,7 @@ bool SyncEngine::backfillBodies(const QString &folder)
     if (missing.isEmpty()) {
         if (folder == m_selectedFolder && m_bodyBackfill) {
             m_bodyBackfill = false;
-            Q_EMIT statusMessage(tr("%1 — fully synced")
+            Q_EMIT statusMessage(tr("%1 - fully synced")
                           .arg(folder));
         }
         return false; // nothing left in this folder
@@ -545,8 +545,8 @@ bool SyncEngine::backfillBodies(const QString &folder)
         } else {
             const int remaining = missingBodiesIn(folder);
             Q_EMIT statusMessage(remaining == 1
-                          ? tr("%1 — caching 1 body").arg(folder)
-                          : tr("%1 — caching %2 bodies").arg(folder).arg(remaining));
+                          ? tr("%1 - caching 1 body").arg(folder)
+                          : tr("%1 - caching %2 bodies").arg(folder).arg(remaining));
         }
     } else {
         qCDebug(logTrace, "backfill: %s caching %d bodies", qUtf8Printable(folder),
@@ -861,7 +861,7 @@ void SyncEngine::requestHeaderWindow(const QString &folder, qint64 fromNewest, i
         // background phases don't overwrite each other's numbers.
         const QString composed = openFolderSyncStatus(folder);
         Q_EMIT statusMessage(!composed.isEmpty() ? composed
-                                      : tr("%1 — fetching headers").arg(folder));
+                                      : tr("%1 - fetching headers").arg(folder));
     } else {
         Q_EMIT statusMessage(tr("Fetching headers"));
     }
@@ -1027,9 +1027,9 @@ void SyncEngine::applyFetchedHeaders(const QString &folder, qint64 reachedFromNe
         const int total = m_folderMessageCount > 0 ? int(m_folderMessageCount)
                                                    : m_messages.rowCount();
         if (background)
-            Q_EMIT statusMessage(tr("%1 — synced, %2 cached").arg(m_selectedFolder).arg(total));
+            Q_EMIT statusMessage(tr("%1 - synced, %2 cached").arg(m_selectedFolder).arg(total));
         else
-            Q_EMIT statusMessage(tr("%1 — %2 cached").arg(m_selectedFolder).arg(total));
+            Q_EMIT statusMessage(tr("%1 - %2 cached").arg(m_selectedFolder).arg(total));
     }
     // Pace the next window: a deliberate pause between windows keeps the
     // sustained fetch rate under server limits (see headerPauseMs()). The longer

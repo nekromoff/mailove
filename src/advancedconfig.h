@@ -136,6 +136,11 @@ public:
     /// a new one if it is not. Unchanged when the key is already set — the
     /// point is to reach a line to edit, not to add a second one.
     Q_INVOKABLE QString withKey(const QString &text, const QString &key) const;
+    /// Sets one key in the file and saves it, for the widgets that front a
+    /// key (Look and feel, AI clients): the line is rewritten in place, or
+    /// added under its [group] when it is not set yet. Everything else in the
+    /// file is kept as typed. Returns save()'s error, empty on success.
+    Q_INVOKABLE QString setValue(const QString &key, const QVariant &value);
     /// Every knob as {key, group, type, def, range, doc, restart, set}, in
     /// schema order. `set` is true when the current file overrides it — which
     /// is what the reference list highlights.

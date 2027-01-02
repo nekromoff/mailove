@@ -474,7 +474,28 @@ public:
     static void writeBodiesOn(QSqlDatabase &db, const QList<BodyWrite> &batch);
     /// Opens an additional connection to the cache for a worker thread.
     /// \a name must be unique per thread. Returns an invalid db on failure.
-    static QSqlDatabase openWorkerConnection(const QString &name);
+    /// \a readOnly opens it with SQLITE_OPEN_READONLY, so nothing run on it
+    /// can write the cache whatever it does — what the MCP server reads through.
+    static QSqlDatabase openWorkerConnection(const QString &name, bool readOnly = false);
+    /// cachedBody() on a worker's connection and an already-scoped folder key.
+    static QByteArray cachedBodyOn(QSqlDatabase &db, const QString &scopedFolder, qint64 uid);
+    /// cachedHeadersByUids() on a worker's connection and a scoped folder key.
+    static QList<MessageListModel::Header> cachedHeadersByUidsOn(QSqlDatabase &db,
+                                                                 const QString &scopedFolder,
+                                                                 const QList<qint64> &uids);
+    /// Cached (not soft-deleted) message count per folder of one account,
+    /// keyed by the plain folder path. Folders with nothing cached are absent.
+    static QHash<QString, int> folderCountsOn(QSqlDatabase &db, const QString &account);
+    /// cachedFolders() on a worker's connection: the account's last folder
+    /// listing, in server order, whether or not anything is cached in them.
+    static QStringList cachedFoldersOn(QSqlDatabase &db, const QString &account);
+    /// Whether the full-text index exists, asked of \a db's schema — for a
+    /// worker that has no instance to ask ftsAvailable() of.
+    static bool ftsAvailableOn(QSqlDatabase &db);
+    /// The stored `crypto` column (PgpMime::StoredKind) of one message, 0 when
+    /// unknown — asked of the table itself, for callers holding header rows
+    /// that a search built without it.
+    static int cryptoOn(QSqlDatabase &db, const QString &scopedFolder, qint64 uid);
 
     /// Local keyword search inside one folder; matches partial words too
     /// (FTS5 prefix query plus a substring scan over subject/sender).
@@ -971,7 +992,9 @@ private:
     /// Folder key as stored in messages/bodies/fts: "account\x1ffolder".
     QString scoped(const QString &folder) const;
     /// scoped() against an account named outright rather than the open one.
+public:
     static QString scopedIn(const QString &account, const QString &folder);
+private:
     /// Shared body of both dropSentRecipients() overloads: \a where is a
     /// recipient_refs predicate whose single bind is \a scopedFolder.
     void dropRecipientRefs(const QString &where, const QString &scopedFolder);

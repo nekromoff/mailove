@@ -31,6 +31,13 @@
 #include "documenthandler.h"
 #include "mailclient.h"
 #include "messagecontext.h"
+#include "mcpbridge.h"
+#include "mcpcontroller.h"
+#include "traycontroller.h"
+#include <QWindow>
+#ifdef MAILOVE_HAVE_COLORSCHEME
+#include <KColorSchemeManager>
+#endif
 #include "pgpengine.h"
 #include "pgpkeymodel.h"
 #include "viewersecurity.h"
@@ -39,6 +46,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <thread>
 #ifdef Q_OS_LINUX
 #include <csignal>
@@ -238,7 +246,7 @@ QString instanceSocketPath()
 /// True when one took them, and this process has nothing left to do. One
 /// line per item: "token <xdg-activation token>" first when there is one,
 /// so the running window may raise itself on Wayland, then "url <link>".
-bool forwardToRunningInstance(const QStringList &links)
+bool forwardToRunningInstance(const QStringList &links, bool raise = false)
 {
     QLocalSocket socket;
     socket.connectToServer(instanceSocketPath());
@@ -250,6 +258,8 @@ bool forwardToRunningInstance(const QStringList &links)
         payload += "token " + token + '\n';
     for (const QString &link : links)
         payload += "url " + link.toUtf8() + '\n';
+    if (raise)
+        payload += "raise\n";
     socket.write(payload);
     if (!socket.waitForBytesWritten(1000))
         return false;
@@ -286,7 +296,12 @@ void listenForOtherInstances(MailClient *client)
             QObject::connect(peer, &QLocalSocket::disconnected, peer, [peer, buffer, client] {
                 buffer->append(peer->readAll());
                 QStringList links;
+                bool raise = false;
                 for (const QByteArray &line : buffer->split('\n')) {
+                    if (line == "raise") {
+                        raise = true;
+                        continue;
+                    }
                     if (line.startsWith("token ")) {
                         // Read by the Wayland platform plugin on the next
                         // requestActivate(), which QML makes when it raises
@@ -300,6 +315,8 @@ void listenForOtherInstances(MailClient *client)
                 peer->deleteLater();
                 qCDebug(logTrace, "mailto: %lld link(s) from another launch", qint64(links.size()));
                 client->queueExternalMailto(links);
+                if (raise)
+                    client->requestRaise();
             });
         }
     });
@@ -308,6 +325,19 @@ void listenForOtherInstances(MailClient *client)
 
 int main(int argc, char *argv[])
 {
+    // `mailove --mcp-stdio`: the bridge an MCP client runs to reach the
+    // running Mailove's socket. First, before anything else here: it is not a
+    // second Mailove — no window, no WebEngine, no settings read, no log
+    // written — only a byte pump between stdio and the socket.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--mcp-stdio") == 0) {
+            QCoreApplication bridgeApp(argc, argv);
+            QCoreApplication::setOrganizationName(QStringLiteral("mailove"));
+            QCoreApplication::setApplicationName(QStringLiteral("mailove"));
+            return runMcpStdioBridge(McpController::socketPath());
+        }
+    }
+
     g_previousHandler = qInstallMessageHandler(filterMailHtmlNoise);
     // Quiet from the first instruction: the PSL cache and other startup work
     // log before MailClient reads the debug-logging setting and re-applies
@@ -401,8 +431,15 @@ int main(int argc, char *argv[])
     // the running client gets it and opens its composer, rather than a
     // second client starting against the same cache. Only for launches that
     // carry a link — a plain second launch behaves as it always has.
+    // app/instances = single: a plain second launch does the same, only to
+    // bring the open window to the front. multiple (the default) starts a
+    // second Mailove as it always has.
     const QStringList externalMailto = mailtoArguments();
-    if (!externalMailto.isEmpty() && forwardToRunningInstance(externalMailto)) {
+    const bool singleInstance =
+        AdvancedConfig::s("app/instances").trimmed().compare(QLatin1String("single"),
+                                                             Qt::CaseInsensitive) == 0;
+    if ((!externalMailto.isEmpty() || singleInstance)
+        && forwardToRunningInstance(externalMailto, singleInstance)) {
         DiagnosticsLog::instance().stop();
         return 0;
     }
@@ -542,14 +579,38 @@ int main(int argc, char *argv[])
     QObject::connect(&client, &MailClient::connectedChanged, &UpdateCheck::instance(),
                      &UpdateCheck::maybeCheck);
     UpdateCheck::instance().start();
+    // Read-only MCP server for local AI clients (mcp/enabled); while it is
+    // off this binds nothing. The AI clients settings page drives it as Mcp.
+    McpController mcp;
+    qmlRegisterSingletonInstance("Mailove.Core", 1, 0, "Mcp", &mcp);
+#ifdef MAILOVE_HAVE_COLORSCHEME
+    // view/darkMode: Breeze Dark for the whole app, live. Off hands the
+    // palette back to the system's scheme. Not autosaved: advanced.conf is
+    // where the choice lives, not KDE's per-app ColorScheme entry.
+    {
+        KColorSchemeManager *schemes = KColorSchemeManager::instance();
+        schemes->setAutosaveChanges(false);
+        const auto applyDarkMode = [schemes] {
+            if (AdvancedConfig::b("view/darkMode"))
+                schemes->activateSchemeId(QStringLiteral("BreezeDark"));
+            else
+                schemes->activateScheme(QModelIndex());
+        };
+        applyDarkMode();
+        QObject::connect(&AdvancedConfig::instance(), &AdvancedConfig::reloaded, &app,
+                         applyDarkMode);
+    }
+#endif
+    // System tray icon ([tray] in advanced.conf); nothing shows while it is off.
+    TrayController tray(&client);
+    qmlRegisterSingletonInstance("Mailove.Core", 1, 0, "Tray", &tray);
     // The log viewer's model, and the three things it can do with the text.
     qmlRegisterSingletonInstance("Mailove.Core", 1, 0, "Diagnostics",
                                  &DiagnosticsLog::instance());
-    // Sender pictures. Registered only when they are switched on, so with the
-    // default off there is not even a provider for an image://gravatar URL to
-    // reach — and no fetcher thread standing by for one.
-    if (AdvancedConfig::b("avatars/enabled"))
-        engine.addImageProvider(QStringLiteral("gravatar"), new AvatarProvider);
+    // Sender pictures. Always registered so the Look and feel switch applies
+    // at once; while avatars/enabled is off no image://gravatar URL is ever
+    // built (MailClient::avatarSource) and the fetcher refuses to ask anyway.
+    engine.addImageProvider(QStringLiteral("gravatar"), new AvatarProvider);
     qmlRegisterType<DocumentHandler>("Mailove.Core", 1, 0, "DocumentHandler");
     // Created per view: the key manager and each key picker filter differently
     // over the one keyring snapshot PgpEngine holds.
@@ -564,6 +625,17 @@ int main(int argc, char *argv[])
     qCDebug(logTrace, "boot: QML registration %lld ms", boot.restart());
     engine.loadFromModule("Mailove", "Main");
     qCDebug(logTrace, "boot: Main.qml %lld ms", boot.restart());
+    if (!engine.rootObjects().isEmpty()) {
+        if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().constFirst())) {
+            tray.setWindow(window);
+            // Start in the tray only when there is a tray to come back from.
+            bool startHidden = AdvancedConfig::b("tray/startHidden");
+            for (int i = 1; i < argc; ++i)
+                startHidden |= std::strcmp(argv[i], "--start-in-tray") == 0;
+            if (startHidden && tray.active())
+                window->hide();
+        }
+    }
 
     rc = app.exec();
     // Bracket the teardown: if the window disappears but the process does not,
